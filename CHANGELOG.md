@@ -1,5 +1,33 @@
 # Changelog
 
+## v78 — 2026-12-02
+- **The release timeline counts active time, and shows each issue's effort** (#582, the CEO's idea;
+  #589, found by QA in its review of PR #588). `/squad-timeline`'s state columns are named after the
+  PR's states (*Before the PR*, *In review*, *Changes requested*, *Approved*) and count only the
+  time while the squad was active on GitHub: a gap of more than 45 minutes with nothing on the
+  release's issues and pull requests is left out, and a wait for the CEO counts. *Effort*, the
+  working time of whoever owned each step, comes from the turns of the squad's Claude Code
+  sessions on this machine, a turn left without its record included, and *Wall-clock* keeps the
+  clock; a line under the table gives each agent's work in the release. Where the transcripts are
+  not there, the effort shows `—` and the table says why.
+- **A release's timeline is posted on its plan issue** (#584, the CEO's choice). §3: before the CTO
+  closes a plan issue, it posts the milestone's timeline on it with `squad-timeline.sh --post`, in
+  English, and shows it to the CEO; where `SQUAD.md` carries a `Version:` line, right after the
+  tag, and the plan's tag row is done only once the post is there. Run again, it updates its post;
+  §2.4 names it among the scripts that write and are run again as they are.
+- **A project with no CI gets a first one in its install PR** (#581, found by another project's
+  CTO). `templates/ci.yml` runs each line of `.agent-squad-checks`; `BOOTSTRAP.md` has the install
+  PR copy it to `.github/workflows/ci.yml`, so that the merge gate finds that PR's check runs.
+- **`squad-setup-labels.sh` creates every label on a repository with none** (#579, found by another
+  project's CTO). An empty label list read as nothing to do; `--check` now lists every label as
+  missing there, and the script creates them.
+- **`BOOTSTRAP.md` row 10 says what `--check` tests of the *Squad* section** (#580, found by another
+  project's QA): its import line only; a `diff` given in the row compares the rest with the
+  template's.
+- **Upgrading from v77:** nothing by hand. §2.4 and §3 change, and so does `/squad-timeline`:
+  restart the three sessions, as after any upgrade, to load v78's charter and commands (README,
+  *Upgrade*).
+
 ## v77 — 2026-11-26
 - **A release's timeline: where its time went, issue by issue** (#574, from the CTO).
   `/squad-timeline`, in any of the squad's sessions, shows a table for the release in progress, or
