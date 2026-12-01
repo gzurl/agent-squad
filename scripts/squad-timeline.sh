@@ -30,18 +30,18 @@
 # spans of what is still open run too. Times are whole minutes, rounded down.
 #
 # Effort and the work of the agents come from the transcripts of this project's Claude Code sessions
-# on this machine, which Claude Code keeps in a directory named after the main checkout: each
-# turn_duration entry is a turn of the role that its session's name gives, which ends at the entry's
-# time and lasted durationMs, cut at the window from the first in-progress label to the end of the
-# release. The author owns Before the PR, Changes requested and Approved, and the reviewer, QA, or
-# DEV for a PR of QA's, owns In review, on the clock; each 10 s of a role's turns goes to the steps
-# it owns then, split evenly between them. A line under the table gives each role's turns in the
-# window, and how much of them went to the issues. With no turn in the window, Effort and that line
-# show —, and a note says why. A cell with no data shows —, and a note under the table says why; a
-# 0 is a span measured as under a minute. The transcripts are only read; everything else comes from
-# GitHub: the milestones, the open issues for the plan issues, one GraphQL query per milestone for
-# its issues, their labels and the PRs that close them, each issue's and each PR's timeline, each
-# PR's inline comments, and the tag.
+# on this machine, which Claude Code keeps in a directory named after the main checkout: each turn
+# of a session is the role's that the session's name gives, as its turn_duration entry times it, or,
+# for a turn that Claude Code left without one, from its start to its last entry (below), cut at the
+# window from the first in-progress label to the end of the release. The author owns Before the PR,
+# Changes requested and Approved, and the reviewer, QA, or DEV for a PR of QA's, owns In review, on
+# the clock; each 10 s of a role's turns goes to the steps it owns then, split evenly between them.
+# A line under the table gives each role's turns in the window, and how much of them went to the
+# issues. With no turn in the window, Effort and that line show —, and a note says why. A cell with
+# no data shows —, and a note under the table says why; a 0 is a span measured as under a minute.
+# The transcripts are only read; everything else comes from GitHub: the milestones, the open issues
+# for the plan issues, one GraphQL query per milestone for its issues, their labels and the PRs that
+# close them, each issue's and each PR's timeline, each PR's inline comments, and the tag.
 #
 # Usage: squad-timeline.sh [--post] [<milestone>]
 #   <milestone> is a milestone's title, or the first word of it, as v76. Without it, the milestone
@@ -394,7 +394,7 @@ timeline() {
     || die "cannot read the comments of #$plan, as gh says above"
   id="$(jq -r -L "$here" 'include "squad-steps"; add // [] | timeline_post | .id // empty' "$work/comments.pages")" \
     || die "cannot read the comments of #$plan"
-  { printf '%s\n' "**👷🏼‍♂️[CTO]:** ✅ Timeline: where this release's time went, as \`squad-timeline.sh --post\` writes it." \
+  { printf '%s\n' "**👷🏼‍♂️[CTO]:** ✅ Timeline: where this release's time went, as \`squad-timeline.sh --post\` writes it; a table, so longer than a comment." \
       "<!-- squad-timeline -->" ""
     cat "$work/table.md"; } > "$work/post.md"
   if [ -n "$id" ]; then

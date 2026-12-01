@@ -458,8 +458,9 @@ check "a run writes nothing to GitHub, and reads each item's timeline once, each
     && [ "$(grep -c "/comments" "$1")" -eq 6 ] && [ "$(grep -c "/git/" "$1")" -eq 2 ]' _ "$CALLS"
 
 # 2. v77, the same: two issues, a night between their reviews, the plan's version PR, #578, a wait
-#    for the CEO on the plan issue, after the merges, and one on #574 before it started; QA's review
-#    of PR #576, a turn that Claude Code left without its record, counts (agent-squad #589). The plan
+#    for the CEO on the plan issue, after the merges, and one on #574 before it started; QA's
+#    review of PR #576, a turn that Claude Code left without its record, counts (agent-squad
+#    #589). The plan
 #    issue is also referenced by a PR that closes an issue, one of another repository and one that
 #    names another plan, none of them a version PR.
 v77() {
@@ -792,17 +793,19 @@ check "a tag with no time of its own: the release ends at the milestone's closin
   says "$work CTO 34 min · DEV 25 min · QA 30 min = 1 h 29 min, 42 min of it on the issues."
 #    A turn that Claude Code left without its record counts from its prompt to its last answer
 #    (agent-squad #589): here one of QA's cut short between two recorded ones, during #3's review,
-#    its last entry an answer, not the attachment after it. A tool's result starts no turn, a prompt
-#    within a recorded turn adds nothing to it, and a side chain's entries are not the session's.
+#    its last entry its latest answer, not the attachment after it, though that holds a user's
+#    entry, and a session that ends on such a turn. A tool's result starts no turn; a prompt with no
+#    answer counts nothing; a prompt within a recorded turn, or one queued before it, adds nothing
+#    to it; a side chain's entries are not the session's.
 effort
 printf '%s\n' '{"type":"agent-name","agentName":"QA:r"}' \
   '{"type":"user","message":{"content":"a prompt"},"timestamp":"2026-11-13T12:00:00.000Z"}' \
   '{"type":"assistant","message":{"content":[]},"timestamp":"2026-11-13T12:01:00.000Z"}' \
   '{"type":"system","subtype":"turn_duration","durationMs":120000,"timestamp":"2026-11-13T12:02:00.000Z"}' \
   '{"type":"user","message":{"content":[{"type":"text","text":"another session'"'"'s message"}]},"isMeta":true,"timestamp":"2026-11-13T12:03:00.000Z"}' \
-  '{"type":"user","message":{"content":[{"type":"tool_result","content":"done"}]},"timestamp":"2026-11-13T12:04:00.000Z"}' \
   '{"type":"assistant","message":{"content":[]},"timestamp":"2026-11-13T12:05:30.000Z"}' \
-  '{"type":"attachment","timestamp":"2026-11-13T12:06:45.000Z"}' \
+  '{"type":"user","message":{"content":[{"type":"tool_result","content":"done"}]},"timestamp":"2026-11-13T12:04:00.000Z"}' \
+  '{"type":"attachment","attachment":{"type":"queued_command","prompt":{"type":"user"}},"timestamp":"2026-11-13T12:06:45.000Z"}' \
   '{"type":"user","message":{"content":"<task-notification>done</task-notification>"},"timestamp":"2026-11-13T12:07:00.000Z"}' \
   '{"type":"system","subtype":"turn_duration","durationMs":60000,"timestamp":"2026-11-13T12:08:00.000Z"}' \
   '{"type":"user","message":{"content":"a prompt"},"timestamp":"2026-11-13T12:10:00.000Z"}' \
@@ -810,13 +813,18 @@ printf '%s\n' '{"type":"agent-name","agentName":"QA:r"}' \
   '{"type":"user","message":{"content":"<system-reminder>within the turn</system-reminder>"},"isMeta":true,"timestamp":"2026-11-13T12:12:00.000Z"}' \
   '{"type":"assistant","message":{"content":[]},"timestamp":"2026-11-13T12:13:00.000Z"}' \
   '{"type":"system","subtype":"turn_duration","durationMs":240000,"timestamp":"2026-11-13T12:14:00.000Z"}' \
+  '{"type":"user","message":{"content":"a prompt queued a minute before its turn"},"timestamp":"2026-11-13T12:15:00.000Z"}' \
+  '{"type":"assistant","message":{"content":[]},"timestamp":"2026-11-13T12:17:30.000Z"}' \
+  '{"type":"system","subtype":"turn_duration","durationMs":120000,"timestamp":"2026-11-13T12:18:00.000Z"}' \
   '{"type":"user","message":{"content":"a side chain'"'"'s prompt"},"isSidechain":true,"timestamp":"2026-11-13T12:20:00.000Z"}' \
   '{"type":"assistant","message":{"content":[]},"isSidechain":true,"timestamp":"2026-11-13T12:25:00.000Z"}' \
-  '{"type":"user","message":{"content":"a prompt with no answer"},"timestamp":"2026-11-13T12:30:00.000Z"}' > "$sessions/qa2.jsonl"
+  '{"type":"user","message":{"content":"a prompt with no answer"},"timestamp":"2026-11-13T12:28:00.000Z"}' \
+  '{"type":"user","message":{"content":"a prompt"},"timestamp":"2026-11-13T12:30:00.000Z"}' \
+  '{"type":"assistant","message":{"content":[]},"timestamp":"2026-11-13T12:31:00.000Z"}' > "$sessions/qa2.jsonl"
 run v90
 check "a turn left without its record counts from its prompt to its last answer, between two recorded ones" \
-  bash -c '[ "$1" -eq 0 ] && grep -qxF "| 3 | #3 | #31 | CTO | 5 min | 1 h 15 min | 0 min | 0 min | 1 h 20 min | 16 min | 1 h 20 min | 0 | 0 | — |" <<<"$2" \
-    && grep -qxF "$3 CTO 34 min · DEV 25 min · QA 29 min = 1 h 28 min, 51 min of it on the issues." <<<"$2"' _ "$code" "$out" "$work"
+  bash -c '[ "$1" -eq 0 ] && grep -qxF "| 3 | #3 | #31 | CTO | 5 min | 1 h 15 min | 0 min | 0 min | 1 h 20 min | 19 min | 1 h 20 min | 0 | 0 | — |" <<<"$2" \
+    && grep -qxF "$3 CTO 34 min · DEV 25 min · QA 32 min = 1 h 31 min, 54 min of it on the issues." <<<"$2"' _ "$code" "$out" "$work"
 tag v90 -
 #    No turn in the window: Effort and the work line have no data, and a note says between when.
 rm -rf "$CLAUDE_CONFIG_DIR" && turns QA 2026-11-12T10:00:00Z/60000
@@ -900,7 +908,7 @@ echo "check-timeline: the post" >&2
 #    marker, and a comment that only quotes it, are left alone. Run again, it edits its post rather
 #    than adding a second; so does it after a post whose answer was lost (SQUAD.md §2.4).
 now="$(jq -nr '"2026-11-25T22:00:00Z" | fromdateiso8601')"
-post_head="$(printf '%s\n' '**👷🏼‍♂️[CTO]:** ✅ Timeline: where this release'"'"'s time went, as `squad-timeline.sh --post` writes it.' \
+post_head="$(printf '%s\n' '**👷🏼‍♂️[CTO]:** ✅ Timeline: where this release'"'"'s time went, as `squad-timeline.sh --post` writes it; a table, so longer than a comment.' \
   '<!-- squad-timeline -->')"$'\n\n'
 # `post_of <issue>` prints the body of the issue's comment that carries the marker on a line of its
 # own, by the squad's account, as the stub gh writes its posts.
