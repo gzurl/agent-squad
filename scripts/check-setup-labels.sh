@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Check scripts/squad-setup-labels.sh (agent-squad #369) against a stub gh that keeps a repository's
 # labels in a file, from a scratch checkout the squad is installed in. The labels are the real table
-# of BOOTSTRAP.md, counted here on their own. A repository with no label gets them all, and a second
-# run changes nothing; a wrong color or description is corrected, and a color that differs only in
-# case is not; labels outside the table are listed and kept; --check writes nothing and exits 3 on a
-# gap; a failed write, a failed read, bad usage, a checkout without the squad and a table that
-# cannot be read each say so, with their exit status. Nothing reaches GitHub.
+# of BOOTSTRAP.md, counted here on their own. A repository with no label, which gh answers with
+# nothing, gets them all, and a second run changes nothing; a wrong color or description is
+# corrected, and a color that differs only in case is not; labels outside the table are listed and
+# kept; --check writes nothing and exits 3 on a gap; a failed write, a failed read, an answer that
+# is not a list of labels, bad usage, a checkout without the squad and a table that cannot be read
+# each say so, with their exit status. Nothing reaches GitHub.
 # shellcheck disable=SC2016 # the checks' bash -c bodies take their values as arguments
 set -u
 
@@ -50,7 +51,9 @@ described() { awk -F'\t' -v n="$1" '$1 == n { print $3 }' <<<"$rows"; }
 
 # GitHub, as far as the script is concerned: the repository's labels, a JSON array in $LABELS. Each
 # call is logged to $CALLS, one line, with what it read on its input. `gh label list` answers with
-# them, unless STUB_LIST=fail, or STUB_LIST=hang, which never answers, its PID in $LABELS.pid;
+# them, and with nothing when there are none, as gh 2.106.0 does (agent-squad #579), unless
+# STUB_LIST=brackets or spaces, which answer [] or blanks then; STUB_LIST=fail; STUB_LIST=hang,
+# which never answers, its PID in $LABELS.pid; or STUB_LIST=garbage, which answers $STUB_ANSWER.
 # `gh label create <name> --color <c> --description <d> --force`
 # creates or replaces one, unless its name is STUB_FAIL, which fails as gh does.
 mkdir -p "$lab/bin"
@@ -62,7 +65,11 @@ case "$1 $2" in
     [ "$*" = "label list --limit 1000 --json name,color,description" ] || exit 1
     if [ "${STUB_LIST:-}" = fail ]; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
     if [ "${STUB_LIST:-}" = hang ]; then echo "$$" > "$LABELS.pid"; exec sleep 60; fi
-    cat "$LABELS" ;;
+    if [ "${STUB_LIST:-}" = garbage ]; then printf '%s\n' "$STUB_ANSWER"; exit 0; fi
+    if [ "$(jq length "$LABELS")" -gt 0 ]; then cat "$LABELS"
+    elif [ "${STUB_LIST:-}" = brackets ]; then echo '[]'
+    elif [ "${STUB_LIST:-}" = spaces ]; then echo '   '
+    fi ;;
   "label create")
     [ "$4 $6 $8" = "--color --description --force" ] || exit 1
     if [ "$3" = "${STUB_FAIL:-}" ]; then echo "HTTP 422: Validation Failed (label $3)" >&2; exit 1; fi
@@ -97,18 +104,25 @@ matches_table() {
   [ "$(jq -r '.[] | [.name, .color, .description] | join("\t")' "$LABELS" | sort)" = "$(sort <<<"$rows")" ]
 }
 
-# 1. A repository with no label: --check lists them all as missing and writes nothing; a run
-#    creates them, each as the table says; a second run changes nothing, and says so.
-echo '[]' > "$LABELS"
-run --check
-check "with no label, --check exits 3, and writes nothing" bash -c '[ "$1" -eq 3 ] && ! grep -q "^label create" "$2"' _ "$code" "$CALLS"
-check "it lists every label of the table as missing" bash -c '[ "$(grep -c "^labels: missing  " <<<"$1")" -eq "$2" ]' _ "$out" "$count"
-check "and says how to fix them" has "labels: $count to create or correct; run squad-setup-labels.sh without --check to do it"
-run
-check "a run creates every label: exit 0, one creation per label" bash -c '[ "$1" -eq 0 ] && [ "$2" -eq "$3" ]' _ "$code" "$(writes)" "$count"
-check "each as the table says" matches_table
-check "naming each" has "labels: created  $(row 1)"
-check "with the summary" has "labels: $count created, 0 corrected; the other 0 were as the table says"
+# 1. A repository with no label, which gh answers with nothing (agent-squad #579), or with [] as
+#    other versions may, or with blanks: --check lists them all as missing and writes nothing; a
+#    run creates them, each as the table says; a second run changes nothing, and says so.
+for answer in "" brackets spaces; do
+  said="${answer:-nothing}"
+  echo '[]' > "$LABELS"
+  STUB_LIST="$answer" run --check
+  check "with no label, answered with $said: --check exits 3, and writes nothing" \
+    bash -c '[ "$1" -eq 3 ] && ! grep -q "^label create" "$2"' _ "$code" "$CALLS"
+  check "it lists every label of the table as missing" bash -c '[ "$(grep -c "^labels: missing  " <<<"$1")" -eq "$2" ]' _ "$out" "$count"
+  check "and says how to fix them" has "labels: $count to create or correct; run squad-setup-labels.sh without --check to do it"
+  echo '[]' > "$LABELS"
+  STUB_LIST="$answer" run
+  check "with no label, answered with $said: a run creates every label, exit 0, one creation per label" \
+    bash -c '[ "$1" -eq 0 ] && [ "$2" -eq "$3" ]' _ "$code" "$(writes)" "$count"
+  check "each as the table says" matches_table
+  check "naming each" has "labels: created  $(row 1)"
+  check "with the summary" has "labels: $count created, 0 corrected; the other 0 were as the table says"
+done
 run
 check "a second run writes nothing, exit 0, and says so" \
   bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ] && [ "$3" = "labels: every label of the table is there, as the table says" ]' _ "$code" "$(writes)" "$out"
@@ -172,6 +186,18 @@ STUB_LIST=hang SQUAD_GH_TIMEOUT=1 run
 check "a read that never answers: exit 1 after the bound, within 30 s, saying so, and nothing left running" \
   bash -c '[ "$1" -eq 1 ] && [ "$2" -le 30 ] && [ "$3" = "squad-timeout: gh did not end within 1 s, so it was stopped"$'\''\n'\''"labels: cannot read the repository'\''s labels, as gh says above" ] \
     && ! kill -0 "$(cat "$4")" 2>/dev/null' _ "$code" "$((SECONDS - started))" "$out" "$LABELS.pid"
+
+#    An answer that is not a list of labels, which compared with the table would leave nothing to
+#    do, or every label to create: exit 1, saying so, and nothing written (agent-squad #579).
+for answer in '<html>' 'null' '"labels"' '{}' '{"message": "Not Found"}' '[] []'; do
+  for args in "" --check; do
+    # shellcheck disable=SC2086 # no argument at all when it is empty
+    STUB_LIST=garbage STUB_ANSWER="$answer" run $args
+    check "an answer that is not a list of labels, ${args:-a run}, $answer: exit 1, saying so, and nothing written" \
+      bash -c '[ "$1" -eq 1 ] && [ "$(tail -1 <<<"$2")" = "labels: gh'"'"'s answer is not a list of labels, so it compared and wrote nothing, as jq says above" ] \
+        && ! grep -q "^label create" "$3"' _ "$code" "$out" "$CALLS"
+  done
+done
 
 # 6. gh gets no input from the caller: the script never waits on its input.
 table_labels && run

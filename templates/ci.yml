@@ -1,0 +1,40 @@
+# A first CI for a project that has none (BOOTSTRAP.md, The installer's files): its install PR
+# copies this file to .github/workflows/ci.yml, so that the PR has check runs for the merge gate.
+# It runs each check of .agent-squad-checks, the list the pre-push gate runs, as squad-checks.sh
+# reads it: blank lines and comments skipped, indented ones included, a carriage return dropped,
+# each check a command of its own, from the root of the checkout, every one run even after one
+# fails. The first scaffolding issue adds the stack's setup before the checks (BOOTSTRAP.md row 9).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A check reads nothing from the list it comes from: its input is /dev/null. A list that is
+      # missing, or holds no check, fails, as it does in the pre-push gate.
+      - name: The checks of .agent-squad-checks
+        shell: bash
+        run: |
+          [ -f .agent-squad-checks ] || { echo "::error::.agent-squad-checks is missing"; exit 1; }
+          status=0 ran=0
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            check="${line#"${line%%[![:space:]]*}"}"
+            case "$check" in ''|'#'*) continue ;; esac
+            ran=$((ran + 1))
+            echo "::group::$check"
+            if bash -c "$check" </dev/null; then result=ok; else result=FAILED; status=1; fi
+            echo "::endgroup::"
+            echo "$result  $check"
+          done < .agent-squad-checks
+          [ "$ran" -gt 0 ] || { echo "::error::.agent-squad-checks lists no check"; exit 1; }
+          exit "$status"
