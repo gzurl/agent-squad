@@ -70,15 +70,16 @@ fi
 
 # The repository's labels, and what each label of the table needs: nothing, to be created, or to be
 # corrected, with what differs; then the labels outside the table. gh prints nothing, not [], for a
-# repository with no label (gh 2.106.0), which is read as an empty list, so that every label of the
-# table is missing; an answer that is not a list of labels stops here, since comparing it with the
-# table would find nothing to do (agent-squad #579).
+# repository with no label (gh 2.106.0; agent-squad #579). The answer is read as the JSON documents
+# it holds: none is no label, so that every label of the table is missing, and one list is the
+# labels. Anything else stops here, since comparing it with the table could find nothing to do.
 repo="$(gh label list --limit 1000 --json name,color,description </dev/null)" || {
   echo "labels: cannot read the repository's labels, as gh says above" >&2
   exit 1
 }
-plan="$(jq -r --argjson table "$table" '
-  if type != "array" then error("not a list of labels") else . end
+plan="$(jq -rs --argjson table "$table" '
+  if length == 0 then [] elif length == 1 and (.[0] | type) == "array" then .[0]
+  else error("not a list of labels") end
   | (map({key: .name, value: .}) | from_entries) as $have
   | ($table[] | . as $want | $have[$want.name] as $got
     | if $got == null then ["missing", .name, .color, .description, ""]
@@ -90,7 +91,7 @@ plan="$(jq -r --argjson table "$table" '
         | if $diff == "" then ["same", $want.name] else ["differs", $want.name, $want.color, $want.description, $diff] end
       end),
     (.[] | select(.name | IN($table[].name) | not) | ["extra", .name])
-  | join("\t")' <<<"${repo:-[]}")" || {
+  | join("\t")' <<<"$repo")" || {
   echo "labels: gh's answer is not a list of labels, so it compared and wrote nothing, as jq says above" >&2
   exit 1
 }

@@ -52,7 +52,7 @@ described() { awk -F'\t' -v n="$1" '$1 == n { print $3 }' <<<"$rows"; }
 # GitHub, as far as the script is concerned: the repository's labels, a JSON array in $LABELS. Each
 # call is logged to $CALLS, one line, with what it read on its input. `gh label list` answers with
 # them, and with nothing when there are none, as gh 2.106.0 does (agent-squad #579), unless
-# STUB_LIST=brackets, which answers [] then, as other versions may; STUB_LIST=fail; STUB_LIST=hang,
+# STUB_LIST=brackets or spaces, which answer [] or blanks then; STUB_LIST=fail; STUB_LIST=hang,
 # which never answers, its PID in $LABELS.pid; or STUB_LIST=garbage, which answers $STUB_ANSWER.
 # `gh label create <name> --color <c> --description <d> --force`
 # creates or replaces one, unless its name is STUB_FAIL, which fails as gh does.
@@ -66,7 +66,10 @@ case "$1 $2" in
     if [ "${STUB_LIST:-}" = fail ]; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
     if [ "${STUB_LIST:-}" = hang ]; then echo "$$" > "$LABELS.pid"; exec sleep 60; fi
     if [ "${STUB_LIST:-}" = garbage ]; then printf '%s\n' "$STUB_ANSWER"; exit 0; fi
-    if [ "$(jq length "$LABELS")" -gt 0 ] || [ "${STUB_LIST:-}" = brackets ]; then cat "$LABELS"; fi ;;
+    if [ "$(jq length "$LABELS")" -gt 0 ]; then cat "$LABELS"
+    elif [ "${STUB_LIST:-}" = brackets ]; then echo '[]'
+    elif [ "${STUB_LIST:-}" = spaces ]; then echo '   '
+    fi ;;
   "label create")
     [ "$4 $6 $8" = "--color --description --force" ] || exit 1
     if [ "$3" = "${STUB_FAIL:-}" ]; then echo "HTTP 422: Validation Failed (label $3)" >&2; exit 1; fi
@@ -102,9 +105,9 @@ matches_table() {
 }
 
 # 1. A repository with no label, which gh answers with nothing (agent-squad #579), or with [] as
-#    other versions may: --check lists them all as missing and writes nothing; a run creates them,
-#    each as the table says; a second run changes nothing, and says so.
-for answer in "" brackets; do
+#    other versions may, or with blanks: --check lists them all as missing and writes nothing; a
+#    run creates them, each as the table says; a second run changes nothing, and says so.
+for answer in "" brackets spaces; do
   said="${answer:-nothing}"
   echo '[]' > "$LABELS"
   STUB_LIST="$answer" run --check
@@ -186,7 +189,7 @@ check "a read that never answers: exit 1 after the bound, within 30 s, saying so
 
 #    An answer that is not a list of labels, which compared with the table would leave nothing to
 #    do, or every label to create: exit 1, saying so, and nothing written (agent-squad #579).
-for answer in '<html>' 'null' '"labels"' '{}' '{"message": "Not Found"}'; do
+for answer in '<html>' 'null' '"labels"' '{}' '{"message": "Not Found"}' '[] []'; do
   for args in "" --check; do
     # shellcheck disable=SC2086 # no argument at all when it is empty
     STUB_LIST=garbage STUB_ANSWER="$answer" run $args
