@@ -273,10 +273,16 @@ issue as its parent.
 **Where a release's time went.** `/squad-timeline`, in any of the squad's sessions, shows you a
 table for the release in progress, or for the last one closed, or for the one you name, as
 `/squad-timeline v76`. It has one row per issue: how long it took before its pull request, how long
-that pull request waited for QA, was being fixed and waited for its merge, the total, its rounds of
-review, how many of them sent it back, and its findings. It reads it all from GitHub: the status
-labels, the verdicts and the merges. Its times are wall-clock, not effort: a night or a pause
-counts.
+that pull request was in review, had changes requested and was approved before its merge, the
+total, the effort, the wall-clock time, its rounds of review, how many of them sent it back, and its
+findings. Its times count only while the squad was active on GitHub: a gap of more than 45 minutes
+with nothing on the release's issues and pull requests is left out, as a night or a pause, and a
+wait for your decision counts; the wall-clock column is the clock from start to end. The effort is
+the working time of whoever owned each step, from the turns of the squad's Claude Code sessions on
+this machine, and a line under the table gives each agent's work in the release and how much of it
+went to its issues. Where the sessions' transcripts are not there, as on another machine or once
+Claude Code has removed them, the effort shows — and the table says why. The rest comes from
+GitHub: the status labels, the verdicts, the merges and the tag.
 
 Whenever the CTO reports on the agents, during these commands or when you ask how they are doing,
 each agent gets a line of its own, always in the order CTO, DEV, QA, with an emoji for its state:
