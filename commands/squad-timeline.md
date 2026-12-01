@@ -11,7 +11,9 @@ many review rounds and findings it had. Your role is your session name.
    - Nothing: the release in progress, the milestone of each open plan issue, or with none, the
      milestone closed last.
    - A milestone's title, or its first word, such as `v76`.
-2. **Run the timeline** from where you are, with the milestone only when the CEO gave one:
+2. **Run the timeline** from where you are, with the milestone only when the CEO gave one, and
+   without `--post`: posting the table on the plan issue is the CTO's step at the tag (SQUAD.md
+   §3):
    `"$(git rev-parse --path-format=absolute --git-common-dir)/../.agent-squad/playbook/scripts/squad-timeline.sh" <milestone>`.
    It reads GitHub and this project's Claude Code transcripts on this machine, and changes nothing.
    Read its exit status before its output.

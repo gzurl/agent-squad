@@ -282,7 +282,9 @@ the working time of whoever owned each step, from the turns of the squad's Claud
 this machine, and a line under the table gives each agent's work in the release and how much of it
 went to its issues. Where the sessions' transcripts are not there, as on another machine or once
 Claude Code has removed them, the effort shows — and the table says why. The rest comes from
-GitHub: the status labels, the verdicts, the merges and the tag.
+GitHub: the status labels, the verdicts, the merges and the tag. Right after a release's tag, the
+CTO posts its table on the release's plan issue, where it stays, effort included, once the
+transcripts are gone; the plan's tag row waits for that post.
 
 Whenever the CTO reports on the agents, during these commands or when you ask how they are doing,
 each agent gets a line of its own, always in the order CTO, DEV, QA, with an emoji for its state:

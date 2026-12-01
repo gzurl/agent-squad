@@ -117,7 +117,10 @@ Your session name tells you who you are: `CTO:agent-squad`, `DEV:agent-squad` or
   so that an install downloads one asset and counts once (#330). GitHub keeps the package's SHA-256
   as its digest: `release.sh` checks it after the upload, and the installer before it extracts the
   package. A tag without a Release still installs, from its tarball, but its downloads go
-  uncounted. Then they notify the agents of this repository
+  uncounted. Then they post the release's timeline on its plan issue (SQUAD.md §3, #584):
+  `scripts/squad-timeline.sh --post vN` from the main checkout, whose script is `main`'s, since
+  the installed playbook may not have `--post` yet; the plan's tag row waits for that post. Then
+  they notify the agents of this repository
   and the CTOs of the projects (`ListAgents`), who decide when their project takes the new
   version. `scripts/release.sh --downloads` prints each version's downloads of its package: one
   number per version, which is all GitHub tells.
