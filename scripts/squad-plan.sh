@@ -14,14 +14,15 @@
 # fenced code and its HTML comments, that starts with the role that takes it, as
 # "- [ ] CEO: read the README", is a row of that role's, done once ticked, in any repository. Where
 # the repository tracks SQUAD.md with a Version: line, as the method's own repository does, and the
-# milestone's title starts with vN, the version PR comes before them, and the tag, the Release and
-# the install here after them, the tag waiting for every step to be ticked. While the version PR is
-# open, its row shows it as an issue's row shows its PR: the version PR names the plan issue
-# ("Part of #N") and closes no issue (SQUAD.md §3, agent-squad #384). One that GitHub links to an
-# issue all the same, through words other than "Closes #N", still shows there, with that issue
-# named (agent-squad #461). Everything comes from GitHub, except the install, which comes from
-# .agent-squad/install.log of the main checkout: a release is installed once the last install
-# brought it in or a later one (agent-squad #462).
+# milestone's title starts with vN, the version PR comes before them, and the tag, the Release, the
+# release's timeline posted on the plan issue (agent-squad #584) and the install here after them,
+# the tag waiting for every step to be ticked. While the version PR is open, its row shows it as an
+# issue's row shows its PR: the version PR names the plan issue ("Part of #N") and closes no issue
+# (SQUAD.md §3, agent-squad #384). One that GitHub links to an issue all the same, through words
+# other than "Closes #N", still shows there, with that issue named (agent-squad #461). Everything
+# comes from GitHub, except the install, which comes from .agent-squad/install.log of the main
+# checkout: a release is installed once the last install brought it in or a later one (agent-squad
+# #462).
 #
 # --update rewrites what lies between each plan issue's markers, and only when the table changed,
 # its time left out. Editing a description notifies nobody, and updates by several agents converge,
@@ -157,7 +158,8 @@ table() {
   jq -sc 'add // {}' "$work/verdicts.jsonl" > "$work/verdicts.json" || die "cannot read the reviews"
 
   # The release's own steps, where SQUAD.md has a version and the milestone's title starts with vN:
-  # whether the tag and its Release exist, and whether the last install here installed it.
+  # whether the tag and its Release exist, whether the release's timeline is posted on the plan
+  # issue, and whether the last install here installed it.
   version="$(jq -r '.milestone.title | capture("^v(?<n>[0-9]+)").n // empty' <<<"$plan")"
   if [ -n "$charter" ] && [ -n "$version" ]; then
     tagged="$(gh api "repos/$repo/git/matching-refs/tags/v$version" --jq "any(.[]; .ref == \"refs/tags/v$version\")" </dev/null)" \
@@ -168,9 +170,18 @@ table() {
     # <from> -> vN": a release is installed once that one is it, or a later one, which brings it in
     # (agent-squad #462).
     installed="$(tail -1 "$squad/install.log" 2>/dev/null | sed -n 's/.* -> v\([0-9][0-9]*\)$/\1/p')"
+    # The timeline's post, once the release is tagged (agent-squad #584): its URL, or null.
+    posted=null
+    if [ "$tagged" = true ]; then
+      gh api --paginate --slurp "repos/$repo/issues/$(jq .number <<<"$plan")/comments?per_page=100" </dev/null > "$work/comments.json" \
+        || die "cannot read the comments of the plan issue, as gh says above"
+      posted="$(jq -c -L "$here" 'include "squad-steps"; add // [] | timeline_post | .html_url // null' "$work/comments.json")" \
+        || die "cannot read the comments of the plan issue"
+    fi
     release="$(jq -c --argjson charter "$charter" --argjson version "$version" --argjson tagged "$tagged" --argjson by "${installed:-null}" \
+      --argjson posted "$posted" \
       '{charter: $charter, version: $version, tagged: $tagged, published: (add // [] | any(.[]; .tag_name == "v\($version)")),
-        installed: ($by != null and $by >= $version), installed_by: $by}' "$work/releases.json")" || die "cannot read the Releases"
+        posted: $posted, installed: ($by != null and $by >= $version), installed_by: $by}' "$work/releases.json")" || die "cannot read the Releases"
   fi
 
   # The table, in the CEO's format (agent-squad #370): a title line, then one row per issue, then
@@ -258,7 +269,8 @@ table() {
          elif $asked then {state: "⏳ waits for the CEO", next: "CEO: \(.what | short)"}
          else {state: "⚪ not asked yet", next: "CTO: ask the CEO"} end);
     # The release'"'"'s own steps where the repository tracks SQUAD.md with a Version: line: the version
-    # PR, the plan'"'"'s steps, then the tag, the Release and the install. The version PR, while it is
+    # PR, the plan'"'"'s steps, then the tag, the Release, the timeline'"'"'s post, linked once it
+    # is there, and the install. The version PR, while it is
     # open, shows as an issue'"'"'s PR does, whether the milestone'"'"'s issues are closed or not. The tag
     # waits for the version PR, then for each step not ticked, named by its row; with no step, for
     # the version PR alone. Elsewhere, the plan'"'"'s steps alone.
@@ -276,16 +288,18 @@ table() {
            + [$checklist[] | step_row($versioned | not)]
            # An install by a later release names it.
            + [(if $release.installed and $release.installed_by > $release.version then " by v\($release.installed_by)" else "" end) as $by_later
+            | ($release.tagged and $release.published and $release.posted != null and $release.installed) as $done
             | {step: "Tag, Release, install here", who: "CTO",
-             state: (if $release.tagged and $release.published and $release.installed then "✅ done\(if $by_later == "" then "" else ", installed\($by_later)" end)"
+             state: (if $done then "✅ done, [timeline](\($release.posted))\(if $by_later == "" then "" else ", installed\($by_later)" end)"
                      elif ($release.tagged | not) and ($versioned | not) then "⚪ waits for the version PR"
                      elif ($release.tagged | not) and $unticked != [] then "⚪ waits for \($unticked_names)"
                      elif $release.tagged | not then "⚪ not tagged yet"
-                     else "⏳ tag ✅, Release \(if $release.published then "✅" else "⚪" end), install \(if $release.installed then "✅\($by_later)" else "⚪" end)" end),
-             next: (if $release.tagged and $release.published and $release.installed then "—"
+                     else "⏳ tag ✅, Release \(if $release.published then "✅" else "⚪" end), timeline \(if $release.posted then "[✅](\($release.posted))" else "⚪" end), install \(if $release.installed then "✅\($by_later)" else "⚪" end)" end),
+             next: (if $done then "—"
                     elif ($release.tagged | not) and (($versioned | not) or $unticked != []) then "—"
                     elif $release.tagged | not then "CTO: tag it"
-                    elif $release.published | not then "CTO: publish the Release" else "CTO: install it here" end)}]
+                    elif $release.published | not then "CTO: publish the Release"
+                    elif $release.posted == null then "CTO: post the timeline" else "CTO: install it here" end)}]
        end) as $steps
     | ($items | sort_by(priority, .number) | map(row)) + $steps
     | "🗺️ **[\($plan.milestone.title)](\($plan.milestone.url))** · \($items | map(select(.state == "closed")) | length) of \($items | length) issues closed · updated \($now | strflocaltime("%Y-%m-%d %H:%M"))",

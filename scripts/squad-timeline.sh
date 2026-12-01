@@ -43,15 +43,18 @@
 # its issues, their labels and the PRs that close them, each issue's and each PR's timeline, each
 # PR's inline comments, and the tag.
 #
-# Usage: squad-timeline.sh [<milestone>]
+# Usage: squad-timeline.sh [--post] [<milestone>]
 #   <milestone> is a milestone's title, or the first word of it, as v76. Without it, the milestone
 #   of each open plan issue (SQUAD.md §3), the releases in progress; with none, the milestone
-#   closed last.
+#   closed last. --post also writes each table on its milestone's plan issue, where it stays once
+#   the transcripts are gone (SQUAD.md §3, agent-squad #584): as a comment of the CTO's, which it
+#   edits when it runs again rather than add a second, as §2.4 asks of a write that is repeated.
 # Output: each milestone's table, in Markdown, a blank line between two: a title line, the table,
-#   the line on active time, the work of the agents, and the notes. With no milestone in progress or
-#   closed, one line says so.
-# Exit: 0 done; 1 GitHub could not be read, with gh's message; 2 bad usage, a milestone that is not
-#   there or that several titles start with, or not run from a git checkout.
+#   the line on active time, the work of the agents, and the notes; with --post, then a line with
+#   the post's URL. With no milestone in progress or closed, one line says so.
+# Exit: 0 done; 1 GitHub could not be read or written, with gh's message; 2 bad usage, a milestone
+#   that is not there or that several titles start with, with --post one that has no plan issue, or
+#   not run from a git checkout.
 set -u
 # jq on Windows ends each line with CRLF, and the shell keeps the CR in what it reads, as in an id
 # sent to GitHub, which then refuses it (agent-squad #405): every jq of this script drops it here.
@@ -64,6 +67,8 @@ die() { echo "timeline: $*" >&2; exit 1; }
 gh_seconds="${SQUAD_GH_TIMEOUT:-120}"
 [[ "$gh_seconds" =~ ^[1-9][0-9]*$ ]] || gh_seconds=120
 gh() { "$(dirname "$0")/squad-timeout.sh" "$gh_seconds" gh "$@"; }
+post=false
+if [ "${1:-}" = --post ]; then post=true && shift; fi
 case $# in
   0) wanted="" ;;
   1) [ -n "$1" ] && [ "${1#-}" = "$1" ] || usage; wanted="$1" ;;
@@ -165,7 +170,7 @@ jq -sc 'unique_by([.role, .from, .to])' "$work/turns.jsonl" > "$work/turns.json"
 
 # `timeline <milestone>` prints the milestone's table, given its REST JSON.
 timeline() {
-  local number title version sha pr end=null
+  local number title version sha pr plan id end=null
   number="$(jq -r .number <<<"$1")"
   title="$(jq -r .title <<<"$1")"
   # Its issues, with their labels, when each was labelled, and the PRs of this repository that
@@ -191,6 +196,9 @@ timeline() {
                // ($prs | map(select(.state == "OPEN")) | sort_by(.number) | last))}]
     | sort_by(.number)' "$work/issues.pages" > "$work/issues.json" \
     || die "cannot read the issues of $title"
+  # With --post, the plan issue to post on, the latest of several, before anything else is read.
+  plan="$(jq -r '[.[] | select(.plan) | .number] | max // empty' "$work/issues.json")"
+  if $post && [ -z "$plan" ]; then echo "timeline: $title has no plan issue to post its timeline on" >&2; exit 2; fi
 
   # Each item's labels, events and version PRs, and each PR's verdicts and findings, from its
   # timeline and, for a PR, its inline comments: the issues, their PRs and the plan issues, then the
@@ -354,7 +362,29 @@ timeline() {
      elif $transcripts == 0 then "- Effort: no transcript of this project'"'"'s Claude Code sessions is on this machine, so Effort and the work of the agents have no data."
      elif $first == null then "- Effort: no issue went in progress, so the work of the agents has no window, and Effort no data."
      else "- Effort: no turn of this project'"'"'s Claude Code sessions on this machine falls between \($first | local) and \($end | local), as when Claude Code has removed old transcripts, so Effort and the work of the agents have no data." end)' \
-    || die "cannot build the table of $title"
+    > "$work/table.md" || die "cannot build the table of $title"
+  cat "$work/table.md"
+
+  # With --post, the table on the plan issue, as a comment of the CTO's that carries the marker
+  # squad-plan.sh looks for: its earlier post, found by that marker, is edited rather than a second
+  # one added.
+  $post || return 0
+  fetch "$work/comments.pages" api --paginate --slurp "repos/$repo/issues/$plan/comments?per_page=100" \
+    || die "cannot read the comments of #$plan, as gh says above"
+  id="$(jq -r -L "$here" 'include "squad-steps"; add // [] | timeline_post | .id // empty' "$work/comments.pages")" \
+    || die "cannot read the comments of #$plan"
+  { printf '%s\n' "**👷🏼‍♂️[CTO]:** ✅ Timeline: where this release's time went, as \`squad-timeline.sh --post\` writes it." \
+      "<!-- squad-timeline -->" ""
+    cat "$work/table.md"; } > "$work/post.md"
+  if [ -n "$id" ]; then
+    fetch "$work/posted" api -X PATCH "repos/$repo/issues/comments/$id" -F "body=@$work/post.md" --jq .html_url \
+      || die "cannot update the timeline's post on #$plan, as gh says above"
+    echo "timeline: updated its post on #$plan: $(cat "$work/posted")"
+  else
+    fetch "$work/posted" api "repos/$repo/issues/$plan/comments" -F "body=@$work/post.md" --jq .html_url \
+      || die "cannot post the timeline on #$plan, as gh says above"
+    echo "timeline: posted on #$plan: $(cat "$work/posted")"
+  fi
 }
 
 # 3. Each milestone's table, a blank line between two.

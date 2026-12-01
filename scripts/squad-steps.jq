@@ -3,10 +3,10 @@
 # step that has stalled, and squad-plan.sh shows each step in the plan of the release in progress;
 # both include this module (`jq -L <scripts> 'include "squad-steps"; …'`), so that they never
 # disagree, and so do squad-merge-gate.sh, for a PR's stray closing links, and squad-timeline.sh,
-# for a PR's author, what a plan issue is and which PR closes no issue on purpose. Each step is
-# {owner, step, short}: the role that owns it ("requested" for a reviewer requested on GitHub, then
-# named in `reviewers`), the sentence the stall watch prints, and the few words the plan's table
-# shows.
+# for a PR's author, what a plan issue is, which PR closes no issue on purpose and which comment is
+# a timeline's post. Each step is {owner, step, short}: the role that owns it ("requested" for a
+# reviewer requested on GitHub, then named in `reviewers`), the sentence the stall watch prints, and
+# the few words the plan's table shows.
 
 # The issues a PR closes, as GitHub names them or as its description says ("Closes #N").
 def closes: [(.closingIssuesReferences // [])[].number]
@@ -82,3 +82,11 @@ def progress: add // []
 def plan_parts: ("\n" + . + "\n")
   | capture("^(?<before>[\\s\\S]*?\n)<!-- squad-plan:start -->\n(?<table>[\\s\\S]*?)(?<=\n)<!-- squad-plan:end -->\n(?<after>[\\s\\S]*)$");
 def marked: [plan_parts] != [];
+
+# A release's timeline as `squad-timeline.sh --post` writes it on the plan issue (SQUAD.md §3,
+# agent-squad #584): a comment by one of the squad's accounts with the marker
+# <!-- squad-timeline --> on a line of its own. Given a plan issue's comments, the latest such one,
+# or null: --post edits it rather than adding a second, and squad-plan.sh shows it on the release's
+# tag row.
+def timeline_post: [.[] | select((.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))
+    and (.body // "" | split("\n") | any(rtrimstr("\r") == "<!-- squad-timeline -->")))] | last;

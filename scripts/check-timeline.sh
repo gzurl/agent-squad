@@ -13,8 +13,10 @@
 # sessions named either way or not at all, a line that is not JSON, the tag over the milestone's
 # closing; Effort with no data, and why; Windows' directory names. A
 # milestone named by its title or its first word, or by neither; no milestone; a jq that ends its
-# lines with CRLF, as on Windows (agent-squad #405); each failed read, a garbled answer and a call
-# that never ends; bad usage. Nothing reaches GitHub.
+# lines with CRLF, as on Windows (agent-squad #405); --post, which writes the table on the plan
+# issue once and edits it after, a write whose answer is lost included (agent-squad #584); each
+# failed read or write, a garbled answer and a call that never ends; bad usage. Nothing reaches
+# GitHub.
 # shellcheck disable=SC2016 # the checks' bash -c bodies take their values as arguments
 set -u
 
@@ -50,8 +52,9 @@ says() { [ "$code" -eq 0 ] && grep -qxF -- "$1" <<<"$out"; }
 # GitHub, as far as the script is concerned: the files of the world $W. Each call is logged to
 # $CALLS, one line. A call whose words hold STUB_FAIL fails, as gh does when GitHub cannot be
 # reached; one whose words hold STUB_GARBAGE answers what is not JSON; and one whose words hold
-# STUB_HANG never answers, its PID in $W/hung.pid. Every API call prints a hint on stderr, as gh
-# does for a pull request's endpoints.
+# STUB_HANG never answers, its PID in $W/hung.pid; one whose words hold STUB_LOST writes, then fails
+# as a call whose answer is lost. Every API call prints a hint on stderr, as gh does for a pull
+# request's endpoints.
 mkdir -p "$lab/bin"
 cat > "$lab/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -67,11 +70,17 @@ case "$1 $2" in
   *) exit 1 ;;
 esac
 echo "hint: what gh says on stderr about this call" >&2
-milestone="" query="" endpoint=""
+lost=false
+if [ -n "${STUB_LOST:-}" ] && [[ "$*" == *"$STUB_LOST"* ]]; then lost=true; fi
+milestone="" query="" endpoint="" method=GET body=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --paginate|--slurp) shift ;;
-    -F) [[ "$2" != milestone=* ]] || milestone="${2#milestone=}"; shift 2 ;;
+    -X) method="$2"; shift 2 ;;
+    --jq) shift 2 ;;
+    -F) [[ "$2" != milestone=* ]] || milestone="${2#milestone=}"
+        [[ "$2" != body=@* ]] || { body="$(cat "${2#body=@}")" && [ "$method" != GET ] || method=POST; }
+        shift 2 ;;
     -f) [[ "$2" != query=* ]] || query="${2#query=}"; shift 2 ;;
     *) endpoint="$1"; shift ;;
   esac
@@ -127,6 +136,23 @@ case "$endpoint" in
       | {ref: "refs/tags/\(.key)", object: {type: (if .value.date then "tag" else "commit" end), sha: "sha-\(.key)"}}]' "$W/tags.json" ;;
   "repos/o/r/git/tags/sha-"*)
     jq --arg v "${endpoint##*/sha-}" '{tag: $v, tagger: {date: .[$v].date}}' "$W/tags.json" ;;
+  # An issue's comments; one posted on it, or edited, answers its URL, as --jq .html_url gives it.
+  "repos/o/r/issues/"*"/comments?per_page=100")
+    number="${endpoint#repos/o/r/issues/}"
+    jq --argjson n "${number%%/*}" '[.[] | select(.issue == $n) | {id, author_association: .assoc, body, html_url}] | '"$pages" \
+      "$W/comments.json" ;;
+  "repos/o/r/issues/"*"/comments"|"repos/o/r/issues/comments/"*)
+    case "$method:$endpoint" in
+      POST:*/comments) number="${endpoint#repos/o/r/issues/}" number="${number%%/*}" id="$(($(jq length "$W/comments.json") + 7100))" ;;
+      PATCH:*) id="${endpoint##*/}" number="$(jq --argjson id "$id" '.[] | select(.id == $id) | .issue' "$W/comments.json")" ;;
+      *) exit 1 ;;
+    esac
+    [ -n "$number" ] || exit 1
+    jq --argjson n "$number" --argjson id "$id" --arg body "$body" '[.[] | select(.id != $id)]
+      + [{issue: $n, id: $id, assoc: "OWNER", body: $body, html_url: "https://github.com/o/r/issues/\($n)#issuecomment-\($id)"}]
+      | sort_by(.id)' "$W/comments.json" > "$W/comments.new" && mv "$W/comments.new" "$W/comments.json"
+    ! $lost || { echo "HTTP 504: Gateway Timeout" >&2; exit 1; }
+    echo "https://github.com/o/r/issues/$number#issuecomment-$id" ;;
   *) exit 1 ;;
 esac
 GH
@@ -170,6 +196,7 @@ lines() { if [ -n "${CRLF:-}" ]; then printf '%s\r\n' "$@"; else printf '%s\n' "
 world() {
   rm -rf "$W" "$CLAUDE_CONFIG_DIR" && mkdir -p "$W"
   echo '[]' > "$W/milestones.json" && echo '[]' > "$W/issues.json" && echo '{}' > "$W/timelines.json" && echo '{}' > "$W/tags.json"
+  echo '[]' > "$W/comments.json"
 }
 # `update <file> <jq program> [<jq option>...]` changes a file of the world.
 update() {
@@ -278,6 +305,11 @@ session() {
   mkdir -p "$sessions"
   jq -nc --arg type "$2" --arg name "$3" '{type: $type, sessionId: "s"}
     + if $type == "agent-name" then {agentName: $name} else {customTitle: $name} end' >> "$sessions/$1.jsonl"
+}
+# `note <issue> <id> <association> <body>`: a comment on an issue, as a plan issue's.
+note() {
+  update comments.json '. + [{issue: $n, id: $id, assoc: $assoc, body: $body, html_url: "https://github.com/o/r/issues/\($n)#issuecomment-\($id)"}]' \
+    --argjson n "$1" --argjson id "$2" --arg assoc "$3" --arg body "$4"
 }
 # `expect <name>` writes the expected output from its input, into $lab/<name>.
 expect() { cat > "$lab/$1"; }
@@ -732,6 +764,11 @@ stamps 31 11:45
 run v90
 check "a gap of exactly 45 min is active" \
   bash -c '[ "$1" -eq 0 ] && grep -qxF "| 3 | #3 | #31 | CTO | 5 min | 1 h 15 min | 0 min | 0 min | 1 h 20 min | 7 min | 1 h 20 min | 0 | 0 | — |" <<<"$2"' _ "$code" "$out"
+#    One of 45 min and 1 s is not (QA's finding on PR #588).
+effort && update timelines.json '.["3"].labels = []' && stamps 3 11:30 12:30 && stamps 31 11:44:59
+run v90
+check "a gap of 45 min and 1 s is left out" \
+  bash -c '[ "$1" -eq 0 ] && grep -qxF "| 3 | #3 | #31 | CTO | 5 min | 29 min | 0 min | 0 min | 34 min | 7 min | 1 h 20 min | 0 | 0 | — |" <<<"$2"' _ "$code" "$out"
 effort
 #    A tag that only points at a commit has no time: the milestone's closing ends the release, and
 #    QA's last turn runs to it.
@@ -815,8 +852,76 @@ run
 check "only an open milestone with no plan issue: the same line" \
   bash -c '[ "$1" -eq 0 ] && [ "$2" = "timeline: no milestone is in progress, with an open plan issue, nor closed" ]' _ "$code" "$out"
 
+echo "check-timeline: the post" >&2
+# 8. --post writes the table on the milestone's plan issue (agent-squad #584), below a line signed
+#    by the CTO and the marker that squad-plan.sh looks for. A post of an outside account's with the
+#    marker, and a comment that only quotes it, are left alone. Run again, it edits its post rather
+#    than adding a second; so does it after a post whose answer was lost (SQUAD.md §2.4).
+now="$(jq -nr '"2026-11-25T22:00:00Z" | fromdateiso8601')"
+post_head="$(printf '%s\n' '**👷🏼‍♂️[CTO]:** ✅ Timeline: where this release'"'"'s time went, as `squad-timeline.sh --post` writes it.' \
+  '<!-- squad-timeline -->')"$'\n\n'
+# `post_of <issue>` prints the body of the issue's comment that carries the marker on a line of its
+# own, by the squad's account, as the stub gh writes its posts.
+post_of() { jq -r --argjson n "$1" '.[] | select(.issue == $n and .assoc == "OWNER" and (.body | test("\n<!-- squad-timeline -->\n"))) | .body' "$W/comments.json"; }
+v77
+note 575 7001 CONTRIBUTOR $'**👷🏼‍♂️[CTO]:** ✅ Timeline.\n<!-- squad-timeline -->\n\n| forged |'
+note 575 7002 OWNER '**👷🏼‍♂️[CTO]:** ⏳ It posts the table with <!-- squad-timeline --> on a line of its own.'
+run --post v77
+check "--post: the table, then the post's URL, a new comment on the plan issue" \
+  bash -c 'diff <(cat "$1"; echo "timeline: posted on #575: https://github.com/o/r/issues/575#issuecomment-7102") <(printf "%s\n" "$2") >&2 \
+    && [ -z "$3" ] && [ "$4" -eq 0 ] && [ "$(jq length "$5")" -eq 3 ]' _ "$lab/v77" "$out" "$err" "$code" "$W/comments.json"
+check "the post is the CTO's line, the marker, and the table as printed, in English" \
+  bash -c '[ "$(cat)" = "$1$(cat "$2")" ]' _ "$post_head" "$lab/v77" < <(post_of 575; echo)
+check "the outside account's post and the quote are left as they were" \
+  bash -c '[ "$(jq -r ".[] | select(.id == 7001) | .body" "$1")" = "$2" ] && [ "$(jq -r ".[] | select(.id == 7002) | .body" "$1")" = "$3" ]' \
+  _ "$W/comments.json" $'**👷🏼‍♂️[CTO]:** ✅ Timeline.\n<!-- squad-timeline -->\n\n| forged |' \
+  '**👷🏼‍♂️[CTO]:** ⏳ It posts the table with <!-- squad-timeline --> on a line of its own.'
+now="$(jq -nr '"2026-11-26T12:00:00Z" | fromdateiso8601')"
+run --post v77
+check "run again: it edits its post, now as of the new run, and adds none" \
+  bash -c '[ "$1" -eq 0 ] && [ "$(tail -n 1 <<<"$2")" = "timeline: updated its post on #575: https://github.com/o/r/issues/575#issuecomment-7102" ] \
+    && [ "$(jq length "$3")" -eq 3 ] && grep -qF "· as of 2026-11-26 12:00" <(jq -r ".[] | select(.id == 7102) | .body" "$3")' \
+  _ "$code" "$out" "$W/comments.json"
+v77
+STUB_LOST="issues/575/comments -F" run --post v77
+check "a post whose answer is lost: exit 1, saying so, the post made all the same" \
+  bash -c '[ "$1" -eq 1 ] && [ "$(tail -n 1 <<<"$2")" = "timeline: cannot post the timeline on #575, as gh says above" ] && [ "$(jq length "$3")" -eq 1 ]' \
+  _ "$code" "$err" "$W/comments.json"
+run --post v77
+check "run again: it finds that post and edits it, and adds none" \
+  bash -c '[ "$1" -eq 0 ] && [ "$(tail -n 1 <<<"$2")" = "timeline: updated its post on #575: https://github.com/o/r/issues/575#issuecomment-7100" ] \
+    && [ "$(jq length "$3")" -eq 1 ]' _ "$code" "$out" "$W/comments.json"
+#    With two plan issues in the milestone, the post goes on the later one.
+v77 && issue 62 580 closed CTO - plan
+run --post v77
+check "two plan issues: the post goes on the later one" \
+  bash -c '[ "$1" -eq 0 ] && [ "$(tail -n 1 <<<"$2")" = "timeline: posted on #580: https://github.com/o/r/issues/580#issuecomment-7100" ]' _ "$code" "$out"
+#    A milestone with no plan issue has nothing to post on: exit 2, saying so, before anything else
+#    is read; and a call that fails or a garbled answer stops the post.
+world && milestone 95 closed 10:00 "v95 — no plan" && issue 95 1 closed DEV 09:00
+run --post v95
+check "--post on a milestone with no plan issue: exit 2, saying so, no table and no timeline read" \
+  bash -c '[ "$1" -eq 2 ] && [ -z "$2" ] && [ "$3" = "timeline: v95 — no plan has no plan issue to post its timeline on" ] && ! grep -q "/timeline" "$4"' \
+  _ "$code" "$out" "$err" "$CALLS"
+v77
+while IFS='|' read -r failing message; do
+  STUB_FAIL="$failing" run --post v77
+  check "$failing fails: exit 1, gh's message, then: $message" \
+    bash -c '[ "$1" -eq 1 ] && [ "$(tail -n 2 <<<"$2")" = "$(printf "HTTP 502: Bad Gateway\ntimeline: %s" "$3")" ]' _ "$code" "$err" "$message"
+done <<'CASES'
+issues/575/comments?per_page|cannot read the comments of #575, as gh says above
+issues/575/comments -F|cannot post the timeline on #575, as gh says above
+CASES
+run --post v77 && STUB_FAIL="-X PATCH" run --post v77
+check "-X PATCH fails: exit 1, gh's message, then: cannot update the timeline's post on #575, as gh says above" \
+  bash -c '[ "$1" -eq 1 ] && [ "$(tail -n 2 <<<"$2")" = "$(printf "HTTP 502: Bad Gateway\ntimeline: %s" "$3")" ]' _ "$code" "$err" \
+  "cannot update the timeline's post on #575, as gh says above"
+STUB_GARBAGE="issues/575/comments?per_page" run --post v77
+check "the plan issue's comments garbled: exit 1, cannot read the comments of #575" \
+  bash -c '[ "$1" -eq 1 ] && [ "$(tail -n 1 <<<"$2")" = "timeline: cannot read the comments of #575" ]' _ "$code" "$err"
+
 echo "check-timeline: failures and usage" >&2
-# 8. A call that fails stops the run with exit 1, gh's message, and the line that says what could
+# 9. A call that fails stops the run with exit 1, gh's message, and the line that says what could
 #    not be read, and prints no table; a garbled answer too, with that line alone.
 now="$(jq -nr '"2026-11-25T22:00:00Z" | fromdateiso8601')"
 v76
@@ -866,13 +971,13 @@ check "a call that GitHub never answers is stopped after its bound, within 30 s:
 SQUAD_GH_TIMEOUT=abc run v76
 check "a SQUAD_GH_TIMEOUT that is no number reads GitHub as without one" same "$lab/v76"
 
-# 9. Bad usage: two words, an option, an empty name: exit 2 with the usage line, and nothing asked
+# 10. Bad usage: two words, an option, an empty name: exit 2 with the usage line, and nothing asked
 #    of GitHub. Run from a directory that is no checkout: exit 2, saying so.
-for args in "v76 v77" "--all" ""; do
+for args in "v76 v77" "--all" "" "v77 --post" "--post --post" "--post v76 v77"; do
   # shellcheck disable=SC2086 # the words split on purpose, the empty one given as one
   if [ -z "$args" ]; then run ""; else run $args; fi
   check "bad usage ('$args'): exit 2, the usage line, no call" \
-    bash -c '[ "$1" -eq 2 ] && [ -z "$2" ] && [ "$3" = "usage: squad-timeline.sh [<milestone>]" ] && [ ! -s "$4" ]' \
+    bash -c '[ "$1" -eq 2 ] && [ -z "$2" ] && [ "$3" = "usage: squad-timeline.sh [--post] [<milestone>]" ] && [ ! -s "$4" ]' \
     _ "$code" "$out" "$err" "$CALLS"
 done
 mkdir -p "$lab/nowhere"

@@ -136,6 +136,8 @@ case "$endpoint" in
   repos/o/r/contents/SQUAD.md) cat "$W/SQUAD.md"; exit 0 ;;
   repos/o/r/git/matching-refs/tags/v*) json="$(cat "$W/refs.json")" ;;
   "repos/o/r/releases?per_page=100") json="$(cat "$W/releases.json")" ;;
+  # The plan issue's comments, among them the timeline's post (agent-squad #584).
+  "repos/o/r/issues/"*"/comments?per_page=100") json="$(cat "$W/comments.json")" ;;
   *) exit 1 ;;
 esac
 ! $slurp || json="[$json]"
@@ -176,6 +178,7 @@ world() {
   jq -n '[{number: 40, title: "v55 — the labels", html_url: "https://github.com/o/r/milestone/40"},
           {number: 42, title: "Phase 2", html_url: "https://github.com/o/r/milestone/42"}]' > "$W/milestones.json"
   echo '[]' > "$W/issues.json" && echo '[]' > "$W/prs.json" && echo '[]' > "$W/refs.json" && echo '[]' > "$W/releases.json"
+  echo '[]' > "$W/comments.json"
   printf 'README.md\n' > "$W/files"
   : > "$project/.agent-squad/install.log"
 }
@@ -276,7 +279,8 @@ EOF
 check "nothing started, in a project: the table as expected, exit 0" bash -c '[ "$1" -eq 0 ]' _ "$code"
 check "the table is the one expected" same "$lab/expected"
 check "gh reads no input of the caller's" bash -c '[ -s "$1" ] && ! grep -q "| input: ." "$1"' _ "$CALLS"
-check "and a project's repository reads no SQUAD.md, tag or Release" bash -c '! grep -q "SQUAD.md\|matching-refs\|releases" "$1"' _ "$CALLS"
+check "and a project's repository reads no SQUAD.md, tag, Release or timeline" \
+  bash -c '! grep -q "SQUAD.md\|matching-refs\|releases\|/comments" "$1"' _ "$CALLS"
 
 # 3. Half done, in a repository that tracks SQUAD.md: closed issues, with and without the PR that
 #    closed them; PRs under review, with a verdict on an older commit, with changes requested,
@@ -336,8 +340,8 @@ check "with a jq that ends its lines with CRLF: exit 0, and the same table" \
   bash -c '[ "$1" -eq 0 ] && diff "$2" <(printf "%s\n" "$3") >&2' _ "$code" "$lab/expected" "$out"
 
 # 4. The release's own steps, step by step, upstream: every issue closed, the version PR not yet
-#    merged, then merged, then the plan's step asked of the CEO, ticked, then the tag, the Release
-#    and the install.
+#    merged, then merged, then the plan's step asked of the CEO, ticked, then the tag, the Release,
+#    the timeline's post on the plan issue (agent-squad #584) and the install.
 world && upstream 54
 issue 1 closed "Done" "👨🏼‍💻 owner:dev" && set_issue 1 '.closer = 11'
 plan_issue 10
@@ -371,33 +375,59 @@ expect_steps "a tag whose name only starts the same is not the release's" \
 "| 2 | Version PR | CTO | ✅ done | — |
 | 3 | read the README | CEO | ✅ done | — |
 | 4 | Tag, Release, install here | CTO | ⚪ not tagged yet | CTO: tag it |"
+check "and the plan issue's comments are not read before the tag" bash -c '! grep -q "/comments" "$1"' _ "$CALLS"
 echo '[{"ref": "refs/tags/v55"}, {"ref": "refs/tags/v550"}]' > "$W/refs.json"
 expect_steps "tagged: the CTO publishes the Release" \
 "| 2 | Version PR | CTO | ✅ done | — |
 | 3 | read the README | CEO | ✅ done | — |
-| 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ⚪, install ⚪ | CTO: publish the Release |"
+| 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ⚪, timeline ⚪, install ⚪ | CTO: publish the Release |"
 echo '[{"tag_name": "v54"}, {"tag_name": "v55"}]' > "$W/releases.json"
 printf '2026-10-13 18:00 v54 -> v55\n2026-10-13 18:05 v55 -> v54\n' > "$project/.agent-squad/install.log"
-expect_steps "published, and installed here earlier but not last: the CTO installs it" \
+expect_steps "published, and installed here earlier but not last: the CTO posts the timeline" \
 "| 2 | Version PR | CTO | ✅ done | — |
 | 3 | read the README | CEO | ✅ done | — |
-| 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ✅, install ⚪ | CTO: install it here |"
+| 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ✅, timeline ⚪, install ⚪ | CTO: post the timeline |"
+#    The timeline's post is a comment of the squad's accounts with the marker on a line of its own:
+#    an outside account's, or one that only quotes the marker, is none; of two posts, the latest
+#    counts, its lines ending with CRLF or not.
+# `comment_on_plan <number> <association> <body>` adds a comment to the plan issue.
+comment_on_plan() {
+  jq --argjson n "$1" --arg assoc "$2" --arg body "$3" '. + [{id: $n, author_association: $assoc, body: $body,
+      html_url: "https://github.com/o/r/issues/10#issuecomment-\($n)"}]' "$W/comments.json" > "$W/new" && mv "$W/new" "$W/comments.json"
+}
+comment_on_plan 1 CONTRIBUTOR $'**👷🏼‍♂️[CTO]:** ✅ Timeline.\n<!-- squad-timeline -->\n\n| table |'
+comment_on_plan 2 OWNER '**👷🏼‍♂️[CTO]:** ⏳ It posts the table with <!-- squad-timeline --> on a line of its own.'
+expect_steps "an outside account's post, or a quote of the marker, is no timeline's post" \
+"| 2 | Version PR | CTO | ✅ done | — |
+| 3 | read the README | CEO | ✅ done | — |
+| 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ✅, timeline ⚪, install ⚪ | CTO: post the timeline |"
+comment_on_plan 3 OWNER $'**👷🏼‍♂️[CTO]:** ✅ Timeline.\n<!-- squad-timeline -->\n\n| an older table |'
+comment_on_plan 4 MEMBER $'**👷🏼‍♂️[CTO]:** ✅ Timeline.\r\n<!-- squad-timeline -->\r\n\r\n| table |'
+expect_steps "posted: the row links the latest post, and the CTO installs it" \
+"| 2 | Version PR | CTO | ✅ done | — |
+| 3 | read the README | CEO | ✅ done | — |
+| 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ✅, timeline [✅](https://github.com/o/r/issues/10#issuecomment-4), install ⚪ | CTO: install it here |"
 printf '2026-10-13 18:10 v54 -> v55\n' >> "$project/.agent-squad/install.log"
-expect_steps "installed here: every step done" \
+expect_steps "installed here: every step done, the timeline linked" \
 "| 2 | Version PR | CTO | ✅ done | — |
 | 3 | read the README | CEO | ✅ done | — |
-| 4 | Tag, Release, install here | CTO | ✅ done | — |"
+| 4 | Tag, Release, install here | CTO | ✅ done, [timeline](https://github.com/o/r/issues/10#issuecomment-4) | — |"
 #    A later release's install brings this one in, and the row names it (agent-squad #462).
 printf '2026-10-14 09:00 v55 -> v56\n' >> "$project/.agent-squad/install.log"
 expect_steps "installed by a later release, v56: done, naming it" \
 "| 2 | Version PR | CTO | ✅ done | — |
 | 3 | read the README | CEO | ✅ done | — |
-| 4 | Tag, Release, install here | CTO | ✅ done, installed by v56 | — |"
+| 4 | Tag, Release, install here | CTO | ✅ done, [timeline](https://github.com/o/r/issues/10#issuecomment-4), installed by v56 | — |"
 echo '[{"tag_name": "v54"}]' > "$W/releases.json"
 expect_steps "and with its Release not published, the install is still done, by v56" \
 "| 2 | Version PR | CTO | ✅ done | — |
 | 3 | read the README | CEO | ✅ done | — |
-| 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ⚪, install ✅ by v56 | CTO: publish the Release |"
+| 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ⚪, timeline [✅](https://github.com/o/r/issues/10#issuecomment-4), install ✅ by v56 | CTO: publish the Release |"
+echo '[{"tag_name": "v54"}, {"tag_name": "v55"}]' > "$W/releases.json" && echo '[]' > "$W/comments.json"
+expect_steps "and with no timeline posted, the row waits for it, installed or not" \
+"| 2 | Version PR | CTO | ✅ done | — |
+| 3 | read the README | CEO | ✅ done | — |
+| 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ✅, timeline ⚪, install ✅ by v56 | CTO: post the timeline |"
 echo '[{"tag_name": "v54"}, {"tag_name": "v55"}]' > "$W/releases.json"
 printf '2026-10-14 09:00 v55 -> v56\n' > "$project/.agent-squad/install.log"
 check "with the header counting the issues closed, the plan issue left out" \
@@ -705,6 +735,18 @@ matching-refs|cannot read the tags, as gh says above
 releases|cannot read the Releases, as gh says above
 issue edit|cannot write the plan issue #10, as gh says above
 CASES
+#    Once the release is tagged, the plan issue's comments are read for the timeline's post: a read
+#    that fails, or a garbled answer, stops the run too (agent-squad #584).
+echo '[{"ref": "refs/tags/v55"}]' > "$W/refs.json"
+STUB_FAIL="issues/10/comments" run --update
+check "the plan issue's comments failing once tagged: exit 1, cannot read the comments of the plan issue, as gh says above" \
+  bash -c '[ "$1" -eq 1 ] && grep -qxF "HTTP 502: Bad Gateway" <<<"$2" && [ "$(tail -1 <<<"$2")" = "plan: $3" ]' _ "$code" "$out" \
+  "cannot read the comments of the plan issue, as gh says above"
+echo '<html>' > "$W/comments.json"
+run --update
+check "the plan issue's comments garbled: exit 1, cannot read the comments of the plan issue" \
+  bash -c '[ "$1" -eq 1 ] && [ "$(tail -1 <<<"$2")" = "plan: cannot read the comments of the plan issue" ]' _ "$code" "$out"
+echo '[]' > "$W/comments.json" && echo '[]' > "$W/refs.json"
 #    A call that GitHub never answers is stopped after SQUAD_GH_TIMEOUT seconds of wall-clock time,
 #    and fails the run as any other failure does, below the line that says why (agent-squad #430).
 started=$SECONDS
