@@ -133,9 +133,14 @@ fi
 #    the main checkout, every character other than a letter or a digit replaced by "-"; on Windows
 #    it names it from the Windows path, which Git Bash's cygpath gives, in a case that varies, so
 #    that there a name is the project's ignoring case, as squad-tokens.sh reads it (agent-squad
-#    #389). Only the lines that may be a session's name or a turn are parsed, and a line that is not
-#    JSON, as the last one while a session writes it, is left out. A transcript that cannot be read
-#    leaves the effort with no data, rather than with less than it was.
+#    #389). A turn starts at a user entry that is no tool's result: a prompt, another session's
+#    message, a task's notification. Claude Code records most turns with a turn_duration entry at
+#    their end, which gives their length; a turn it left without one, as one cut short can be, runs
+#    from its start to its last user or assistant entry before the next turn starts, less the time a
+#    recorded turn covers, so that a recorded turn counts once whatever entries surround it
+#    (agent-squad #589). Only the lines that may be a session's name or a turn's are parsed, and a
+#    line that is not JSON, as the last one while a session writes it, is left out. A transcript
+#    that cannot be read leaves the effort with no data, rather than with less than it was.
 projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
 checkout="$(cd "$common/.." && pwd -P)" fold=false
 launched="$checkout"
@@ -154,15 +159,31 @@ for dir in "$projects"/*/; do
     [ -e "$file" ] || continue
     transcripts=$((transcripts + 1))
     # grep exits 1 when no line matches, and 2 when it cannot read the file.
-    grep -F -e '"type":"agent-name"' -e '"type":"custom-title"' -e '"subtype":"turn_duration"' "$file" > "$work/lines" 2>/dev/null
+    grep -E -e '"type":"(agent-name|custom-title|user|assistant)"' -e '"subtype":"turn_duration"' "$file" > "$work/lines" 2>/dev/null
     [ $? -lt 2 ] || { unreadable="${unreadable:-$file}"; continue; }
     jq -Rnc '
       def ms: capture("^(?<s>[0-9-]+T[0-9:]+)(?<f>\\.[0-9]+)?Z$") | (.s + "Z" | fromdateiso8601) * 1000 + ("0\(.f // "")" | tonumber * 1000 | round);
-      [inputs | fromjson? | objects] as $entries
-      | [$entries[] | select(.type == "agent-name" or .type == "custom-title") | .agentName // .customTitle | strings] as $names
-      | ($names | last // "" | capture("^(?<a>CTO|DEV|QA):|:(?<b>CTO|DEV|QA)$") | .a // .b) as $role
-      | $entries[] | select(.type == "system" and .subtype == "turn_duration" and (.durationMs | type) == "number")
-      | (.timestamp | strings | ms) as $end | {role: $role, from: ($end - .durationMs), to: $end}' \
+      def starts: .type == "user" and (.message.content | if type == "string" then true
+        elif type == "array" then all(.[]; type != "object" or .type != "tool_result") else false end);
+      # The turn in hand, closed: kept as a turn with no record unless one came in it.
+      def close: if .turn != null and (.turn.recorded | not) and .turn.last > .turn.from then .loose += [[.turn.from, .turn.last]] else . end;
+      # A span less the spans that $cuts covers.
+      def less($cuts): reduce ($cuts | sort)[] as $c ([.];
+        [.[] | if $c[1] <= .[0] or $c[0] >= .[1] then . else ([.[0], $c[0]] | select(.[1] > .[0])), ([$c[1], .[1]] | select(.[1] > .[0])) end]);
+      reduce (inputs | fromjson? | objects) as $e ({names: [], turn: null, recorded: [], loose: []};
+        if $e.type == "agent-name" or $e.type == "custom-title" then .names += [$e.agentName // $e.customTitle | strings]
+        elif $e.isSidechain == true then .
+        else (($e.timestamp | strings | ms) // null) as $t
+          | if $t == null then .
+            elif $e.type == "system" and $e.subtype == "turn_duration" and ($e.durationMs | type) == "number" then
+              .recorded += [[$t - $e.durationMs, $t]] | if .turn then .turn.recorded = true else . end
+            elif $e | starts then close | .turn = {from: $t, last: $t, recorded: false}
+            elif .turn != null and ($e.type == "user" or $e.type == "assistant") then .turn.last = ([.turn.last, $t] | max)
+            else . end end)
+      | close
+      | (.names | last // "" | capture("^(?<a>CTO|DEV|QA):|:(?<b>CTO|DEV|QA)$") | .a // .b) as $role
+      | .recorded as $recorded
+      | ($recorded[], (.loose[] | less($recorded)[])) | {role: $role, from: .[0], to: .[1]}' \
       "$work/lines" >> "$work/turns.jsonl" || die "cannot read the transcript $file"
   done
 done

@@ -286,17 +286,29 @@ inline() {
   update timelines.json '.[$n].inline += [{assoc: $assoc, reply: ($where == "reply"), body: $body}]' --arg n "$1" --arg assoc "$2" \
     --arg where "$3" --arg body "$(lines "$4" "The detail.")"
 }
-# `turns <session> <end>/<milliseconds>...`: a session's turns, each ending at that time and lasting
-# that long, as Claude Code writes them in the transcript of the session, $sessions/<session>.jsonl,
-# which first names the session <session>:r when it has no line yet, as CTO:r for the CTO.
+# `turns <session> <end>/<milliseconds>...`: a session's turns, each a prompt and the record that
+# ends it at that time and gives its length, as Claude Code writes them in the transcript of the
+# session, $sessions/<session>.jsonl, which first names the session <session>:r when it has no line
+# yet, as CTO:r for the CTO.
 turns() {
   local session="$1" file="$sessions/$1.jsonl" turn
   shift
   mkdir -p "$sessions"
   [ -s "$file" ] || printf '{"type":"agent-name","agentName":"%s:r","sessionId":"s"}\n' "$session" > "$file"
   for turn in "$@"; do
+    printf '{"type":"user","message":{"role":"user","content":"a prompt"},"timestamp":"%s"}\n' "$(iso "${turn%/*}")" >> "$file"
     printf '{"parentUuid":"p","type":"system","subtype":"turn_duration","durationMs":%s,"timestamp":"%s","isMeta":false}\n' \
       "${turn#*/}" "$(iso "${turn%/*}")" >> "$file"
+  done
+}
+# `loose <session> <start>/<last>...`: turns that Claude Code left without their record
+# (agent-squad #589), each a prompt at its start and an answer at its last entry.
+loose() {
+  local session="$1" turn
+  shift
+  for turn in "$@"; do
+    printf '{"type":"user","message":{"role":"user","content":"a prompt"},"timestamp":"%s"}\n{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"an answer"}]},"timestamp":"%s"}\n' \
+      "$(iso "${turn%/*}")" "$(iso "${turn#*/}")" >> "$sessions/$session.jsonl"
   done
 }
 # `session <session> <agent-name|custom-title> <name>`: a line of the session's transcript that
@@ -446,7 +458,8 @@ check "a run writes nothing to GitHub, and reads each item's timeline once, each
     && [ "$(grep -c "/comments" "$1")" -eq 6 ] && [ "$(grep -c "/git/" "$1")" -eq 2 ]' _ "$CALLS"
 
 # 2. v77, the same: two issues, a night between their reviews, the plan's version PR, #578, a wait
-#    for the CEO on the plan issue, after the merges, and one on #574 before it started. The plan
+#    for the CEO on the plan issue, after the merges, and one on #574 before it started; QA's review
+#    of PR #576, a turn that Claude Code left without its record, counts (agent-squad #589). The plan
 #    issue is also referenced by a PR that closes an issue, one of another repository and one that
 #    names another plan, none of them a version PR.
 v77() {
@@ -515,6 +528,7 @@ v77() {
     09:33:21.638/36646 09:33:30.456/4479 09:37:12.535/67941 10:32:43.405/28862 10:40:35.640/5141 \
     10:42:34.400/15028
   DAY=2026-11-25 turns QA 21:09:13.215/27108 22:00:41.890/482064
+  DAY=2026-11-25 loose QA 21:18:10.874/21:27:44.308
   DAY=2026-11-26 turns QA 09:20:41.758/622923 09:22:06.598/37752 09:36:10.492/174969 \
     09:42:31.184/38073 09:46:20.941/191786 10:32:55.249/44047 10:41:49.585/78851 \
     10:43:18.416/59262
@@ -531,12 +545,12 @@ expect v77 <<EOF
 **[v77 — a release timeline, and timed-out writes looked up before a retry](https://github.com/o/r/milestone/62)** · 2 of 2 issues closed · as of 2026-11-25 22:00
 
 $header
-| 1 | #572 | #576 | CTO | 4 min | 44 min | 5 min | 0 min | 59 min | 15 min | 12 h 11 min | 2 | 1 | P2 1 |
+| 1 | #572 | #576 | CTO | 4 min | 44 min | 5 min | 0 min | 59 min | 25 min | 12 h 11 min | 2 | 1 | P2 1 |
 | 2 | #574 | #577 | DEV | 34 min | 16 min | 0 min | 15 min | 1 h 13 min | 1 h 1 min | 12 h 25 min | 2 | 0 | P3 4 |
-| | **Total** | | | 38 min | 1 h | 5 min | 15 min | 2 h 12 min | 1 h 16 min | 24 h 36 min | 4 | 1 | P2 1 · P3 4 |
+| | **Total** | | | 38 min | 1 h | 5 min | 15 min | 2 h 12 min | 1 h 26 min | 24 h 36 min | 4 | 1 | P2 1 · P3 4 |
 
 $active
-$work CTO 24 min · DEV 53 min · QA 26 min = 1 h 43 min, 1 h 16 min of it on the issues.
+$work CTO 24 min · DEV 53 min · QA 36 min = 1 h 53 min, 1 h 26 min of it on the issues.
 EOF
 v77
 run v77
@@ -776,6 +790,34 @@ tag v90 -
 run v90
 check "a tag with no time of its own: the release ends at the milestone's closing" \
   says "$work CTO 34 min · DEV 25 min · QA 30 min = 1 h 29 min, 42 min of it on the issues."
+#    A turn that Claude Code left without its record counts from its prompt to its last answer
+#    (agent-squad #589): here one of QA's cut short between two recorded ones, during #3's review,
+#    its last entry an answer, not the attachment after it. A tool's result starts no turn, a prompt
+#    within a recorded turn adds nothing to it, and a side chain's entries are not the session's.
+effort
+printf '%s\n' '{"type":"agent-name","agentName":"QA:r"}' \
+  '{"type":"user","message":{"content":"a prompt"},"timestamp":"2026-11-13T12:00:00.000Z"}' \
+  '{"type":"assistant","message":{"content":[]},"timestamp":"2026-11-13T12:01:00.000Z"}' \
+  '{"type":"system","subtype":"turn_duration","durationMs":120000,"timestamp":"2026-11-13T12:02:00.000Z"}' \
+  '{"type":"user","message":{"content":[{"type":"text","text":"another session'"'"'s message"}]},"isMeta":true,"timestamp":"2026-11-13T12:03:00.000Z"}' \
+  '{"type":"user","message":{"content":[{"type":"tool_result","content":"done"}]},"timestamp":"2026-11-13T12:04:00.000Z"}' \
+  '{"type":"assistant","message":{"content":[]},"timestamp":"2026-11-13T12:05:30.000Z"}' \
+  '{"type":"attachment","timestamp":"2026-11-13T12:06:45.000Z"}' \
+  '{"type":"user","message":{"content":"<task-notification>done</task-notification>"},"timestamp":"2026-11-13T12:07:00.000Z"}' \
+  '{"type":"system","subtype":"turn_duration","durationMs":60000,"timestamp":"2026-11-13T12:08:00.000Z"}' \
+  '{"type":"user","message":{"content":"a prompt"},"timestamp":"2026-11-13T12:10:00.000Z"}' \
+  '{"type":"assistant","message":{"content":[]},"timestamp":"2026-11-13T12:11:00.000Z"}' \
+  '{"type":"user","message":{"content":"<system-reminder>within the turn</system-reminder>"},"isMeta":true,"timestamp":"2026-11-13T12:12:00.000Z"}' \
+  '{"type":"assistant","message":{"content":[]},"timestamp":"2026-11-13T12:13:00.000Z"}' \
+  '{"type":"system","subtype":"turn_duration","durationMs":240000,"timestamp":"2026-11-13T12:14:00.000Z"}' \
+  '{"type":"user","message":{"content":"a side chain'"'"'s prompt"},"isSidechain":true,"timestamp":"2026-11-13T12:20:00.000Z"}' \
+  '{"type":"assistant","message":{"content":[]},"isSidechain":true,"timestamp":"2026-11-13T12:25:00.000Z"}' \
+  '{"type":"user","message":{"content":"a prompt with no answer"},"timestamp":"2026-11-13T12:30:00.000Z"}' > "$sessions/qa2.jsonl"
+run v90
+check "a turn left without its record counts from its prompt to its last answer, between two recorded ones" \
+  bash -c '[ "$1" -eq 0 ] && grep -qxF "| 3 | #3 | #31 | CTO | 5 min | 1 h 15 min | 0 min | 0 min | 1 h 20 min | 16 min | 1 h 20 min | 0 | 0 | — |" <<<"$2" \
+    && grep -qxF "$3 CTO 34 min · DEV 25 min · QA 29 min = 1 h 28 min, 51 min of it on the issues." <<<"$2"' _ "$code" "$out" "$work"
+tag v90 -
 #    No turn in the window: Effort and the work line have no data, and a note says between when.
 rm -rf "$CLAUDE_CONFIG_DIR" && turns QA 2026-11-12T10:00:00Z/60000
 run v90
