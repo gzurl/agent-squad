@@ -20,9 +20,10 @@
 #   labels: not in the table, kept  bug
 #   labels: 2 created, 1 corrected; the other 14 were as the table says
 #   labels: every label of the table is there, as the table says
-# Exit: 0 done, or with --check nothing missing or different; 1 GitHub could not be read, or a
-#   label could not be written, with gh's message; 2 bad usage, or not run from a checkout of a
-#   project the squad is installed in; 3 with --check, a label missing or different.
+# Exit: 0 done, or with --check nothing missing or different; 1 GitHub could not be read, or its
+#   answer is not a list of labels, or a label could not be written, with gh's or jq's message;
+#   2 bad usage, or not run from a checkout of a project the squad is installed in; 3 with --check,
+#   a label missing or different.
 set -u
 # jq on Windows ends each line with CRLF, and the shell keeps the CR in what it reads, as in an id
 # sent to GitHub, which then refuses it (agent-squad #405): every jq of this script drops it here.
@@ -68,13 +69,17 @@ if [ -n "$unread" ]; then
 fi
 
 # The repository's labels, and what each label of the table needs: nothing, to be created, or to be
-# corrected, with what differs; then the labels outside the table.
+# corrected, with what differs; then the labels outside the table. gh prints nothing, not [], for a
+# repository with no label (gh 2.106.0), which is read as an empty list, so that every label of the
+# table is missing; an answer that is not a list of labels stops here, since comparing it with the
+# table would find nothing to do (agent-squad #579).
 repo="$(gh label list --limit 1000 --json name,color,description </dev/null)" || {
   echo "labels: cannot read the repository's labels, as gh says above" >&2
   exit 1
 }
 plan="$(jq -r --argjson table "$table" '
-  (map({key: .name, value: .}) | from_entries) as $have
+  if type != "array" then error("not a list of labels") else . end
+  | (map({key: .name, value: .}) | from_entries) as $have
   | ($table[] | . as $want | $have[$want.name] as $got
     | if $got == null then ["missing", .name, .color, .description, ""]
       else ([if ($got.color | ascii_downcase) != ($want.color | ascii_downcase)
@@ -85,7 +90,10 @@ plan="$(jq -r --argjson table "$table" '
         | if $diff == "" then ["same", $want.name] else ["differs", $want.name, $want.color, $want.description, $diff] end
       end),
     (.[] | select(.name | IN($table[].name) | not) | ["extra", .name])
-  | join("\t")' <<<"$repo")"
+  | join("\t")' <<<"${repo:-[]}")" || {
+  echo "labels: gh's answer is not a list of labels, so it compared and wrote nothing, as jq says above" >&2
+  exit 1
+}
 
 created=0 corrected=0 same=0 to_fix=0 failed=0
 while IFS=$'\t' read -r what name color description diff; do
