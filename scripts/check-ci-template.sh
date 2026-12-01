@@ -42,8 +42,8 @@ else
   fail "a list of two checks: exit $code, log: $(cat "$dir/log" 2>/dev/null)"
 fi
 
-# A failing check fails the step, and the checks after it still run.
-run 'echo one >> log\nfalse\necho three >> log\n'
+# A failing check fails the step, and the checks after it still run, the last one with no newline.
+run 'echo one >> log\nfalse\necho three >> log'
 if [ "$code" -ne 0 ] && [ "$(cat "$dir/log" 2>/dev/null)" = "$(printf 'one\nthree')" ] \
   && grep -q '^FAILED  false$' <<<"$out"; then
   pass "a failing check fails the step, names itself, and the next check still runs"
