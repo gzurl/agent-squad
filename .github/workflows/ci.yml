@@ -71,6 +71,8 @@ jobs:
         run: scripts/check-plan.sh
       - name: The timeline shows where each issue of a release spent its time
         run: scripts/check-timeline.sh
+      - name: The first CI a project gets from templates/ci.yml runs each of its checks
+        run: scripts/check-ci-template.sh
 
   install:
     runs-on: ubuntu-latest
