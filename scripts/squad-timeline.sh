@@ -106,11 +106,13 @@ if [ -n "$wanted" ]; then
   jq -c --arg wanted "$wanted" 'map(select(.title == $wanted)) as $exact
     | if $exact != [] then $exact else map(select(.title | startswith($wanted + " "))) end' \
     "$work/milestones.json" > "$work/chosen.json" || die "cannot read the milestones"
+  # Each branch that ends the run exits on its message's line (agent-squad #603): kcov sometimes
+  # reads the line's traces as the rest of a quote it holds open, which the message's traced
+  # apostrophe ('\'') closes, so that only the exit after it can record the line.
   case "$(jq length "$work/chosen.json")" in
     1) ;;
     0) echo "timeline: no milestone's title is $wanted or starts with it" >&2; exit 2 ;;
-    *) echo "timeline: several milestones' titles start with $wanted: $(jq -r 'map(.title) | join("; ")' "$work/chosen.json")" >&2
-       exit 2 ;;
+    *) echo "timeline: several milestones' titles start with $wanted: $(jq -r 'map(.title) | join("; ")' "$work/chosen.json")" >&2; exit 2 ;;
   esac
 else
   fetch "$work/open.pages" api --paginate --slurp "repos/$repo/issues?state=open&per_page=100" \
