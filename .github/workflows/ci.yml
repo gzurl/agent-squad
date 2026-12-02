@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # By hand, for a push or a PR's head that GitHub left without a run (agent-squad #602):
+  # gh workflow run ci.yml --ref <branch>.
+  workflow_dispatch:
 
 # The checks run in four jobs side by side, so that a PR waits for the slowest job, not for the sum
 # of every check (agent-squad #245); coverage, a fifth, runs them all again under kcov. Each
