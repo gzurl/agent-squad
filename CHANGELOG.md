@@ -1,5 +1,25 @@
 # Changelog
 
+## v79 — 2026-12-02
+- **An upgrade no longer relies on `/restart`** (#596, found by the CEO). Claude Code shows
+  `/restart` to some accounts and not to others. Wherever the squad asks for a restart (§7,
+  `/squad-upgrade`, `/squad-resume`, the README), it also gives `/exit` and then `claude --resume`
+  from the main checkout, which keeps a session's conversation and name; `squad-sessions.sh` says
+  "restart it". A release's rules still need no restart: the agents re-read the sections that
+  changed.
+- **The squad board runs where Claude Code's security default is on** (#595, found by another
+  project's CTO). On a machine with managed settings, Claude Code's `cc-plugin-sec-default` skips
+  the `classic.*` hooks of the plugins a person installs, so the band stopped. The board now uses
+  only the mod API's own events, which that plugin leaves running, and so needs Claude Code
+  2.1.333 or later; on an older one the installer leaves the board off and says why, and the
+  squad works without the band. The README says so.
+- **`squad-set-status.sh` reads the labels again before it fails** (#593, found by another
+  project's QA). A read-back right after a correct edit could see the labels from before it and
+  report a failure; it now reads again a few times before it does.
+- **Upgrading from v78:** nothing by hand. §7 changes. The board needs Claude Code 2.1.333 or
+  later; restart the three sessions to load it, with `/restart` where Claude Code offers it or
+  with `/exit` and `claude --resume` from the main checkout (README, *Upgrade*).
+
 ## v78 — 2026-12-02
 - **The release timeline counts active time, and shows each issue's effort** (#582, the CEO's idea;
   #589, found by QA in its review of PR #588). `/squad-timeline`'s state columns are named after the
