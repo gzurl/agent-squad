@@ -108,8 +108,11 @@ Work from the main checkout. The upstream repository is the one named on the `up
    line, and those on its `to restart if open` line, whose sessions may be closed. When the project
    went back, that script is the older release's, which may name none of them, though every
    session that started before step 4 still runs the newer board: name the three to restart, the
-   CTO's included, whatever the script says. Ask the CEO to type `/restart` in each of those, DEV's
-   session and QA's first and yours last, and then `/squad-resume` in yours, so that you tell DEV
+   CTO's included, whatever the script says. Ask the CEO to restart each of those, DEV's session and
+   QA's first and yours last: with `/restart` where Claude Code offers it, which it shows to some
+   accounts and not to others; otherwise with `/exit` in the session, then `claude --resume` from
+   the main checkout, choosing the session by its name, which keeps its conversation and name. Then
+   the CEO types `/squad-resume` in yours, so that you tell DEV
    and QA to carry on from the state they saved. The band marks each one too, as `DEV ⟳ v50→v53`,
    until it restarts.
    End with the version installed and its release's headlines: the bold opening of each item of its

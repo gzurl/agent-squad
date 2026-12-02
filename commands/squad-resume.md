@@ -41,7 +41,8 @@ The CEO is back. Your role is your session name. The squad's commands are in the
      agent's state now, then what it did while the CEO was away;
    - what was merged or released;
    - the sessions still on another release than the one installed, older, or newer after a
-     downgrade, which need the CEO's `/restart` (agent-squad #361, #428): run
+     downgrade, which the CEO restarts, with `/restart` or with `/exit` and `claude --resume`
+     (agent-squad #361, #428, #596): run
      `"$(git rev-parse --path-format=absolute --git-common-dir)/../.agent-squad/playbook/scripts/squad-sessions.sh" "$(git rev-parse --path-format=absolute --git-common-dir)/.."`
      and name the roles on its `to restart` line, and those on its `to restart if open` line, whose
      sessions may be closed; say nothing when it prints `every open session runs` the release;

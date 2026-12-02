@@ -12,10 +12,10 @@
 # Usage: squad-sessions.sh <main checkout>
 # Output: one line per role, in the order CTO, DEV, QA, then the roles to restart:
 #   sessions: DEV  DEV:proj runs v53, the installed release
-#   sessions: DEV  DEV:proj runs v50, older than the installed v53: /restart it
-#   sessions: DEV  DEV:proj runs v55, newer than the installed v53: /restart it
-#   sessions: DEV  DEV:proj ran v50 until 12 min ago, older than the installed v53: /restart it if it is open
-#   sessions: DEV  no record: no session of this role runs a board that writes one; /restart it if it is open
+#   sessions: DEV  DEV:proj runs v50, older than the installed v53: restart it
+#   sessions: DEV  DEV:proj runs v55, newer than the installed v53: restart it
+#   sessions: DEV  DEV:proj ran v50 until 12 min ago, older than the installed v53: restart it if it is open
+#   sessions: DEV  no record: no session of this role runs a board that writes one; restart it if it is open
 #   sessions: to restart: DEV
 #   sessions: to restart if open: QA
 # or, when none runs another release, "sessions: every open session runs v53".
@@ -46,7 +46,7 @@ for role in CTO DEV QA; do
       and (.at | type) == "number") | [.name, (.release | ltrimstr("v")), (.at | floor | tostring)] | join("\t")' \
     "$squad/sessions/$role.json" 2>/dev/null)"
   if [ -z "$record" ]; then
-    echo "sessions: $role  no record: no session of this role runs a board that writes one; /restart it if it is open"
+    echo "sessions: $role  no record: no session of this role runs a board that writes one; restart it if it is open"
     if_open+=("$role")
     continue
   fi
@@ -61,12 +61,12 @@ for role in CTO DEV QA; do
   if [ -z "$installed" ]; then
     echo "sessions: $role  $name runs v$loaded"
   elif [ "$age" -le "$stale_ms" ] && [ -n "$other" ]; then
-    echo "sessions: $role  $name runs v$loaded, $other than the installed v$installed: /restart it"
+    echo "sessions: $role  $name runs v$loaded, $other than the installed v$installed: restart it"
     to_restart+=("$role")
   elif [ "$age" -le "$stale_ms" ]; then
     echo "sessions: $role  $name runs v$loaded, the installed release"
   elif [ -n "$other" ]; then
-    echo "sessions: $role  $name ran v$loaded until $((age / 60000)) min ago, $other than the installed v$installed: /restart it if it is open"
+    echo "sessions: $role  $name ran v$loaded until $((age / 60000)) min ago, $other than the installed v$installed: restart it if it is open"
     if_open+=("$role")
   else
     echo "sessions: $role  $name ran v$loaded until $((age / 60000)) min ago, the installed release"
