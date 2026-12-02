@@ -55,13 +55,12 @@ IN_PROGRESS="🚧 status:in-progress" IN_REVIEW="👀 status:in-review" BLOCKED=
 # is logged to $CALLS, one argument per line after a `call` line, with what it read on its input.
 # `gh <issue|pr> edit <n> --add-label <l> --remove-label <l>...` applies the edit, unless
 # STUB_EDIT=fail, which fails as gh does on a label the repository lacks, or STUB_EDIT=ignored,
-# which changes nothing, as when someone else edits the labels at the same moment; with STUB_STALE=n,
-# the n reads that follow the edit answer the labels from before it, as a read GitHub serves stale
-# can (agent-squad #593). `gh api
-# repos/{owner}/{repo}/issues/<n> --jq <filter>` answers with the labels, and with a pull_request
-# key when ITEM_KIND is pr, as the API answers for a PR, unless STUB_READ=fail, which fails every
-# read, or STUB_READ=back, which fails every read after the first, or STUB_READ=hang, which never
-# answers, its PID in $lab/hung.pid.
+# which changes nothing, as when someone else edits the labels at the same moment; with
+# STUB_STALE=n, the n reads that follow the edit answer the labels from before it, as a read GitHub
+# serves stale can (agent-squad #593). `gh api repos/{owner}/{repo}/issues/<n> --jq <filter>`
+# answers with the labels, and with a pull_request key when ITEM_KIND is pr, as the API answers for
+# a PR, unless STUB_READ=fail, which fails every read, or STUB_READ=back, which fails every read
+# after the first, or STUB_READ=hang, which never answers, its PID in $lab/hung.pid.
 mkdir -p "$lab/bin"
 cat > "$lab/bin/gh" <<'GH'
 #!/usr/bin/env bash
