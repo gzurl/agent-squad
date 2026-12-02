@@ -16,7 +16,9 @@ import type { BoardAgent, BoardAgents, BoardItem, BoardRole, BoardState } from '
 // still needs a /restart (agent-squad #362, #428); each
 // session also writes that release in the main checkout's .agent-squad/sessions/<role>.json, for
 // /squad-upgrade and /squad-resume, which read no store (agent-squad #361). The signals are the ones
-// agent-squad #199 measured.
+// agent-squad #199 measured, all of them the mod API's own events: a mod's classic.* hooks are what
+// Claude Code's security default skips, under the managed settings of a Team or Enterprise plan, so
+// the board has none, and learns its session's name from the session's transcript (agent-squad #595).
 
 const ROLES: readonly BoardRole[] = ['CTO', 'DEV', 'QA']
 // How often a session rewrites its key, and how old a key may grow before its part reads unknown.
@@ -87,8 +89,12 @@ let state: BoardState = 'idle'
 let tool: string | null = null
 let since = 0
 let isPaused = false
-// Whether the session's last turn ended with a background shell still running, as its Stop said.
+// Whether the session's last turn ended with a background shell still running, and the shells it
+// started and has not heard the end of, by their task ids (agent-squad #264, #595).
 let hasShell = false
+let shells: string[] = []
+// The tool of the latest call to start, which a permission's prompt that comes during it asks for.
+let calling: string | null = null
 // Whether the CEO has the squad on autopilot, from /squad-autopilot until /squad-resume or
 // /squad-pause; the CTO's session shows it on the band (agent-squad #244).
 let isAutopilot = false
@@ -117,6 +123,46 @@ function identify(name: string | undefined) {
   title = name
   const found = squadName(name)
   if (found) me = { ...found, name }
+}
+
+// The session's name, as its transcript last records it (agent-squad #595): no event of the mod API
+// carries it, so it is read from the transcript's last agent-name or custom-title entry, which
+// Claude Code writes several times a turn, in a few chunks from the end, each overlapping the next.
+// Null when none is there yet, as before a new session's first prompt, or when the transcript cannot
+// be read.
+const NAME_CHUNK = 262_144
+const NAME_CHUNKS = 4
+const NAME_OVERLAP = 4_096
+const NAMED = /"type":"(?:agent-name|custom-title)","(?:agentName|customTitle)":"((?:[^"\\]|\\.)*)"/g
+async function nameOf($: any): Promise<string | null> {
+  try {
+    const path = (await $.session.info()).transcriptPath
+    if (!path) return null
+    let end = (await $.fs.stat(path)).size
+    for (let chunk = 0; chunk < NAME_CHUNKS && end > 0; chunk++) {
+      const offset = Math.max(0, end - NAME_CHUNK)
+      const found = [...String(await $.fs.read(path, { offset, length: end - offset })).matchAll(NAMED)].at(-1)
+      if (found) return JSON.parse(`"${found[1]}"`)
+      end = offset === 0 ? 0 : offset + NAME_OVERLAP
+    }
+  } catch {
+    // An unreadable transcript names nothing.
+  }
+  return null
+}
+
+// Takes the session's name from its transcript while it has found none, and starts the session's
+// work once that name is a squad role's.
+async function learn($: any) {
+  if (title !== null) return
+  identify((await nameOf($)) ?? undefined)
+  if (me) await activate($)
+}
+
+// The task a notification reports the end of, by its id; null for any other prompt.
+function endedTask(text: string): string | null {
+  if (!/<status>[^<]+<\/status>/.test(text)) return null
+  return /<task-id>([^<]+)<\/task-id>/.exec(text)?.[1] ?? null
 }
 
 function keyOf(project: string, role: BoardRole): string {
@@ -690,6 +736,7 @@ async function publish($: any) {
     paused: isPaused,
     autopilot: isAutopilot,
     background: hasShell,
+    shells,
     release,
     item: itemNow(),
     focus,
@@ -741,6 +788,7 @@ async function recover($: any) {
       isPaused = value.paused === true
       isAutopilot = value.autopilot === true
       hasShell = value.background === true
+      shells = Array.isArray(value.shells) ? value.shells : []
       focus = Array.isArray(value.focus) ? value.focus : value.item ? [value.item] : []
       toasted = value.toasted ?? []
       return
@@ -758,6 +806,7 @@ async function leave($: any, sessionId: string) {
   state = 'idle'
   tool = null
   hasShell = false
+  shells = []
   focus = []
 }
 
@@ -809,24 +858,21 @@ async function activate($: any) {
 }
 
 export const register: Register = on => {
-  // The session's name: given at its start, or later with its first prompt.
-  on('classic.SessionStart', async ($, e, next) => {
-    identify(e.session_title)
-    return next(e)
-  })
+  // The session's name: its own key after a reload, else its transcript, at its start or, for a new
+  // session, once its first prompt is written there.
   on('session.start', async ($, e, next) => {
     isStarted = true
     if (title === null) await recover($)
-    await activate($)
+    if (title === null) await learn($)
+    else await activate($)
     return next(e)
   })
-  on('classic.UserPromptSubmit', async ($, e, next) => {
-    identify(e.session_title)
-    await activate($)
-    return next(e)
-  })
-  // A prompt, typed or delivered by another session: a pause or autopilot set or cleared by the CEO.
+  // A prompt, typed or delivered by another session: a pause or autopilot set or cleared by the CEO;
+  // or the notification that a background task ended, which a shell of the session's may be.
   on('prompt.submit', async ($, e, next) => {
+    await learn($)
+    const ended = endedTask(e.text)
+    if (ended !== null && shells.includes(ended)) shells = shells.filter(id => id !== ended)
     const step = stepAwayOf(e.text)
     if (me && step !== null && (isPaused !== (step === 'pause') || isAutopilot !== (step === 'autopilot'))) {
       isPaused = step === 'pause'
@@ -837,35 +883,50 @@ export const register: Register = on => {
   })
 
   // The states (agent-squad #199): a turn of the main loop runs; a permission or a question waits
-  // for the CEO until the call goes on; the turn ends. tool.check is not used: in auto mode it asks
-  // with no dialog drawn.
+  // for the CEO until the call goes on; the turn ends, with a background shell still running or not
+  // (agent-squad #264).
   on('turn.start', async ($, e, next) => {
+    await learn($)
     await become($, 'working')
     return next(e)
   })
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined) await become($, 'idle')
-    return next(e)
-  })
-  // A turn of the main loop ends: whether a background shell still runs (agent-squad #264). Stop
-  // comes just before turn.complete; a shell's end opens a turn of its own, whose Stop lists none.
-  on('classic.Stop', async ($, e, next) => {
-    const running = (e.background_tasks ?? []).some(task => task.type === 'shell')
-    if (me && running !== hasShell) {
-      hasShell = running
-      await publish($)
+    await learn($)
+    if (e.agentId === undefined) {
+      const running = shells.length > 0
+      if (me && running !== hasShell) {
+        hasShell = running
+        await publish($)
+      }
+      await become($, 'idle')
     }
     return next(e)
   })
-  on('classic.PermissionRequest', async ($, e, next) => {
-    const isQuestion = e.tool_name === 'AskUserQuestion'
-    await become($, isQuestion ? 'question' : 'permission', isQuestion ? null : e.tool_name)
+  // A wait for the CEO, as the session's state says it (agent-squad #595): a permission's prompt, for
+  // the tool of the call it comes in, or a question, until the call goes on. tool.check is not
+  // hooked: in auto mode it asks with no dialog drawn.
+  on('session.state', async ($, e, next) => {
+    if (e.status === 'waiting' && (e.waitingFor === 'permission prompt' || e.waitingFor === 'sandbox request')) {
+      await become($, 'permission', calling)
+    } else if (e.status === 'waiting' && e.waitingFor === 'input needed') {
+      await become($, 'question')
+    } else if (e.status === 'busy') {
+      await resume($)
+    }
     return next(e)
   })
-  // A tool call ends a wait; a command that worked moves the session's focus, as its gh calls say.
+  // A tool call ends a wait; a command run in the background starts a shell, and a stopped task ends
+  // one; a command that worked moves the session's focus, as its gh calls say.
   on('tool.call', async ($, e, next) => {
+    calling = e.tool
     const ran: any = await next(e)
     await resume($)
+    const started = e.tool === 'Bash' ? ran?.result?.backgroundTaskId : undefined
+    if (typeof started === 'string' && !shells.includes(started)) shells = [...shells, started]
+    if (e.tool === 'TaskStop' && !ran?.isError && !ran?.deny) {
+      const stopped = (e as any).task_id ?? (e as any).shell_id
+      shells = shells.filter(id => id !== stopped)
+    }
     if (me && e.tool === 'Bash' && !ran?.isError && !ran?.deny) {
       const input = e as any
       const command = String(input.command ?? '')
@@ -885,10 +946,6 @@ export const register: Register = on => {
       }
     }
     return ran
-  })
-  on('classic.PostToolUse', async ($, e, next) => {
-    await resume($)
-    return next(e)
   })
   on('ui.render', { component: 'ToolProgress' }, async ($, e, next) => {
     await resume($)

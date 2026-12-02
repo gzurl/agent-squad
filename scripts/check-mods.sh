@@ -10,8 +10,8 @@
 # fails on purpose, proves it (agent-squad #373). Each board test gets the time limit of its
 # world.ts, and one that never ends still fails, once it is up (agent-squad #485).
 # Claude Code runs with a home of its own, so this check touches neither the user's settings nor
-# ~/.claude.json, and with its non-essential traffic off. It needs Claude Code 2.1.287 or later,
-# the first with mods.
+# ~/.claude.json, and with its non-essential traffic off. It needs Claude Code 2.1.333 or later,
+# the first with the events the board hears (agent-squad #595).
 set -u
 
 root="$(git rev-parse --show-toplevel)" || exit 2
@@ -36,12 +36,12 @@ failures() { awk '/^\(fail\) / { block = 1; print; next } block && /^ / { print;
 
 # Claude Code, with mods.
 if ! command -v claude >/dev/null; then
-  echo "check-mods: Claude Code (claude) is not installed; the mods need 2.1.287 or later" >&2
+  echo "check-mods: Claude Code (claude) is not installed; the mods need 2.1.333 or later" >&2
   exit 1
 fi
 version="$(claude_run --version | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+')"
-if [ -z "$version" ] || [ "$(printf '%s\n' 2.1.287 "$version" | sort -V | head -n 1)" != 2.1.287 ]; then
-  echo "check-mods: Claude Code ${version:-of an unknown version} has no mods; they need 2.1.287 or later" >&2
+if [ -z "$version" ] || [ "$(printf '%s\n' 2.1.333 "$version" | sort -V | head -n 1)" != 2.1.333 ]; then
+  echo "check-mods: Claude Code ${version:-of an unknown version} is older than 2.1.333, which the mods need" >&2
   exit 1
 fi
 

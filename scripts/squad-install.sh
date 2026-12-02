@@ -434,10 +434,11 @@ gate_refusal() {
 # directory, and a name that two projects shared would make one of them load the other's code.
 # Claude Code reads it at each session start. The name stays the same from one release to the
 # next, since a mod's store goes by it: releases before v39 put the version in it, which gave every
-# release a store of its own. Mods came with Claude Code 2.1.287.
+# release a store of its own. Mods came with Claude Code 2.1.287; the squad board hears
+# session.state, which came with 2.1.333, and is refused whole by an older one (agent-squad #595).
 mods_release="$playbook/mods/.claude-plugin/marketplace.json"
 mods_marketplace="$squad/.claude-plugin/marketplace.json"
-mods_minimum=2.1.287
+mods_minimum=2.1.333
 # `mods_skip_reason` prints why the mods cannot be enabled here, or nothing when they can.
 mods_skip_reason() {
   local version
@@ -450,7 +451,7 @@ mods_skip_reason() {
   if [ -z "$version" ]; then
     echo "Claude Code (claude) is not installed, or its version cannot be read"
   elif [ "$(printf '%s\n' "$mods_minimum" "$version" | sort -V | head -n 1)" != "$mods_minimum" ]; then
-    echo "Claude Code $version has no mods, which need $mods_minimum or later"
+    echo "Claude Code $version is older than $mods_minimum, which the squad's mods need"
   fi
 }
 # `mods_name` prints the project's marketplace name: agent-squad-<directory>-<hash>, where the hash,
@@ -662,7 +663,8 @@ check_installation() {
 
   # 13. The squad's mods (agent-squad #206): enabled for this project from the playbook, through the
   #     project's own marketplace in .agent-squad/, with nothing of another release left; or none at
-  #     all where Claude Code has no mods. A default the person turned off is no failure.
+  #     all where Claude Code is older than the mods need. A default the person turned off is no
+  #     failure.
   why=""
   reason="$(mods_skip_reason)"
   if [ -n "$reason" ]; then
@@ -1001,8 +1003,8 @@ fi
 
 # 3c. The squad's mods (agent-squad #206), enabled for this project alone: the project's own
 #     marketplace in .agent-squad/, and its entries in .claude/settings.local.json, where every
-#     entry of an earlier squad release goes. Where Claude Code has no mods, none is enabled, the
-#     install says why, and it succeeds.
+#     entry of an earlier squad release goes. Where Claude Code is older than the mods need, none is
+#     enabled, the install says why, and it succeeds.
 reason="$(mods_skip_reason)"
 current="{}"
 [ -f "$settings" ] && current="$(cat "$settings")"

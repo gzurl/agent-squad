@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 
-import { asks, runs, says, START, start, stops, test, turnEnd, turnStart, world } from './world'
+import { asks, finishes, named, runs, says, shell, START, start, test, turnEnd, turnStart, world } from './world'
 
 // What every squad session publishes (agent-squad #205, #222): its own key, `<project>/<role>`,
 // with its state, its pause, the issue or PR its gh calls put in focus, its context use, its session
@@ -32,7 +32,7 @@ describe("a squad session's key", () => {
     expect(w.store.get('proj/DEV')).toEqual({
       project: 'proj', role: 'DEV', name: 'DEV:proj', sessionId: 'sid-1',
       state: 'idle', tool: null, since: START, at: START, context: 42, paused: false, autopilot: false, background: false,
-      release: 'v42', item: null, focus: [],
+      shells: [], release: 'v42', item: null, focus: [],
     })
   })
 
@@ -90,10 +90,11 @@ describe("a squad session's key", () => {
       state: 'working', tool: null, since: START - 5_000, at: START - 5_000, context: 30,
     }
     const w = world(on, { 'proj/DEV': kept, 'other/DEV': { ...kept, project: 'other', name: 'DEV:other', sessionId: 'sid-9' } })
-    // A reload runs session.start again, without the SessionStart hook that gave the name.
+    // A reload runs session.start again; here no transcript names the session, and its key does.
     await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
     // The release is the one the reloaded code belongs to (agent-squad #362).
-    expect(w.store.get('proj/DEV')).toEqual({ ...kept, at: START, context: 42, paused: false, autopilot: false, background: false, release: 'v42', item: null, focus: [] })
+    expect(w.store.get('proj/DEV')).toEqual({ ...kept, at: START, context: 42, paused: false, autopilot: false, background: false, shells: [], release: 'v42', item: null, focus: [] })
+    expect(w.transcriptReads).toBe(0)
   })
 
   test('after a reload, keeps its pause and its item', async ($, on) => {
@@ -104,7 +105,89 @@ describe("a squad session's key", () => {
     }
     const w = world(on, { 'proj/QA': kept })
     await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
-    expect(w.store.get('proj/QA')).toEqual({ ...kept, at: START, context: 42, autopilot: false, background: false, release: 'v42', focus: [item] })
+    expect(w.store.get('proj/QA')).toEqual({ ...kept, at: START, context: 42, autopilot: false, background: false, shells: [], release: 'v42', focus: [item] })
+  })
+})
+
+describe("the session's name, from its transcript (agent-squad #595)", () => {
+  test("the transcript's last agent-name or custom-title entry names the session: a rename counts", async ($, on) => {
+    const w = world(on)
+    w.transcript = `${named('scratch')}{"type":"user","message":{"content":"hello"}}\n${named('QA:proj', 'custom-title')}`
+    await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
+    expect([...w.store.keys()]).toEqual(['proj/QA'])
+  })
+
+  test('a new session whose transcript is not written yet starts its key at its first prompt, with what it did before', async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
+    expect([...w.store.keys()]).toEqual([])
+    w.transcript = named('DEV:proj')
+    await w.clock.advance(1_000)
+    await says($, 'go')
+    expect(w.store.get('proj/DEV')).toMatchObject({ name: 'DEV:proj', state: 'idle', at: START + 1_000 })
+    await turnStart($)
+    expect(w.store.get('proj/DEV')).toMatchObject({ state: 'working' })
+  })
+
+  test('a transcript written only during the first turn names the session when that turn ends', async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
+    await says($, 'go')
+    await turnStart($)
+    w.transcript = named('DEV:proj')
+    await turnEnd($)
+    expect(w.store.get('proj/DEV')).toMatchObject({ name: 'DEV:proj', state: 'idle' })
+  })
+
+  test('a name past the last megabyte read is not found; one in an earlier chunk, or across two chunks, is', async ($, on) => {
+    const w = world(on)
+    const filler = (bytes: number) => `{"type":"user","message":{"content":"${'x'.repeat(bytes - 50)}"}}\n`.padEnd(bytes, ' ')
+    w.transcript = `${named('DEV:proj')}${filler(1_200_000)}`
+    await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
+    expect([...w.store.keys()]).toEqual([])
+    expect(w.transcriptReads).toBe(4)
+    w.transcript = `${named('DEV:proj')}${filler(700_000)}`
+    await says($, 'go')
+    expect([...w.store.keys()]).toEqual(['proj/DEV'])
+  })
+
+  test('a name cut by the edge of a chunk is found in the chunk before it', async ($, on) => {
+    const w = world(on)
+    // The first chunk read, the last 262144 characters, starts ten characters into the entry.
+    const entry = named('DEV:proj')
+    w.transcript = `${entry}${' '.repeat(262_144 - entry.length + 10)}`
+    await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
+    expect([...w.store.keys()]).toEqual(['proj/DEV'])
+  })
+
+  test("once a name is found, the transcript is not read again: a session that is not a squad's reads it once", async ($, on) => {
+    const w = world(on)
+    w.transcript = named('modtest-1')
+    await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
+    w.transcript += named('DEV:proj')
+    await says($, 'go')
+    await turnStart($)
+    await turnEnd($)
+    expect(w.transcriptReads).toBe(1)
+    expect([...w.store.keys()]).toEqual([])
+  })
+
+  test('a transcript that cannot be read names nothing, and the board tries again at the next turn', async ($, on) => {
+    const w = world(on)
+    w.transcript = named('DEV:proj')
+    w.transcriptFails = true
+    await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
+    expect([...w.store.keys()]).toEqual([])
+    w.transcriptFails = false
+    await turnStart($)
+    expect(w.store.get('proj/DEV')).toMatchObject({ state: 'working' })
+  })
+
+  test('a name with an escaped character is read as JSON reads it', async ($, on) => {
+    const w = world(on)
+    w.transcript = named('DEV:my "proj"')
+    await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
+    expect([...w.store.keys()]).toEqual(['my "proj"/DEV'])
   })
 })
 
@@ -120,15 +203,31 @@ describe('the states', () => {
     expect(w.store.get('proj/DEV')).toMatchObject({ state: 'idle' })
   })
 
-  test('a permission waits from its dialog until the call reports its use', async ($, on) => {
+  test('a permission waits from its prompt, for the tool of the call it came in, until the session is busy again', async ($, on) => {
     const w = world(on)
     await start($, 'QA:proj')
     await turnStart($)
     await w.clock.advance(1_000)
     await asks($, 'Bash')
     expect(w.store.get('proj/QA')).toMatchObject({ state: 'permission', tool: 'Bash', since: START + 1_000 })
-    await $.classic.PostToolUse({ tool_name: 'Bash', tool_input: {}, tool_response: {}, tool_use_id: 'u1' } as any)
+    await $.session.state({ status: 'busy' })
     expect(w.store.get('proj/QA')).toMatchObject({ state: 'working', tool: null })
+  })
+
+  test("a sandbox's request waits as a permission does; another wait, or an idle state, changes nothing", async ($, on) => {
+    const w = world(on)
+    await start($, 'QA:proj')
+    await turnStart($)
+    await $.tool.call({ tool: 'WebFetch', tool_use_id: 'u-web', url: 'https://example.com' } as any)
+    await $.session.state({ status: 'waiting', waitingFor: 'sandbox request' })
+    expect(w.store.get('proj/QA')).toMatchObject({ state: 'permission', tool: 'WebFetch' })
+    await $.session.state({ status: 'busy' })
+    for (const waitingFor of ['dialog open', 'goal proposal', 'worker request'] as const) {
+      await $.session.state({ status: 'waiting', waitingFor })
+      expect(w.store.get('proj/QA')).toMatchObject({ state: 'working' })
+    }
+    await $.session.state({ status: 'idle' })
+    expect(w.store.get('proj/QA')).toMatchObject({ state: 'working' })
   })
 
   test('a question waits until its call ends', async ($, on) => {
@@ -167,7 +266,8 @@ describe('what the board leaves alone', () => {
   test("it answers no permission and changes no tool call's result", async ($, on) => {
     const w = world(on)
     await start($, 'DEV:proj')
-    expect(await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: {} } as any)).toEqual({})
+    expect(await $.tool.check({ tool: 'Bash', input: { command: 'touch x' } })).toEqual({ decision: 'ask' })
+    expect(await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })).toEqual({ status: 'waiting' })
     expect(await $.tool.call({ tool: 'Bash', tool_use_id: 'u4', command: 'ls' } as any))
       .toEqual({ result: { stdout: 'ran', stderr: '', interrupted: false } })
   })
@@ -852,57 +952,107 @@ describe('the pause (agent-squad #222)', () => {
   })
 })
 
-describe('a background shell (agent-squad #264)', () => {
-  test('a turn that ends with a background shell running sets it in the key; a later turn that ends with none clears it', async ($, on) => {
+describe('a background shell (agent-squad #264, #595)', () => {
+  test('a turn that ends with a shell it started sets it in the key; the turn that ends after its notification clears it', async ($, on) => {
     const w = world(on)
     await start($, 'DEV:proj')
     await turnStart($)
-    await stops($, ['shell'])
-    expect(w.store.get('proj/DEV')).toMatchObject({ state: 'idle', background: true })
-    // The shell's end opens a turn of its own, whose Stop lists none.
-    await says($, 'Background command "sleep 30" completed', 'task-notification' as any)
+    await shell($, w, 'b1')
+    await turnEnd($)
+    expect(w.store.get('proj/DEV')).toMatchObject({ state: 'idle', background: true, shells: ['b1'] })
+    // The shell's end opens a turn of its own.
+    await finishes($, 'b1')
     await turnStart($)
     expect(w.store.get('proj/DEV')).toMatchObject({ state: 'working', background: true })
-    await stops($)
-    expect(w.store.get('proj/DEV')).toMatchObject({ state: 'idle', background: false })
+    await turnEnd($)
+    expect(w.store.get('proj/DEV')).toMatchObject({ state: 'idle', background: false, shells: [] })
   })
 
-  test('a Stop that comes after turn.complete still writes the key at once, with no heartbeat', async ($, on) => {
+  test('two shells: the gear stays until both have ended, whatever their status', async ($, on) => {
     const w = world(on)
     await start($, 'DEV:proj')
+    await turnStart($)
+    await shell($, w, 'b1')
+    await shell($, w, 'b2')
+    await turnEnd($)
+    await finishes($, 'b2', 'failed')
     await turnStart($)
     await turnEnd($)
-    await $.classic.Stop({ hook_event_name: 'Stop', stop_hook_active: false, background_tasks: [{ id: 'b0', type: 'shell', status: 'running', description: 'sleep' }] } as any)
-    expect(w.store.get('proj/DEV')).toMatchObject({ state: 'idle', background: true, at: START })
+    expect(w.store.get('proj/DEV')).toMatchObject({ background: true, shells: ['b1'] })
+    await finishes($, 'b1', 'killed')
+    await turnStart($)
+    await turnEnd($)
+    expect(w.store.get('proj/DEV')).toMatchObject({ background: false, shells: [] })
   })
 
-  test('only a shell counts: a background subagent or monitor does not', async ($, on) => {
+  test('a shell stopped with TaskStop ends; a stop of another task, or one refused, does not', async ($, on) => {
     const w = world(on)
     await start($, 'DEV:proj')
     await turnStart($)
-    await stops($, ['subagent', 'monitor'])
-    expect(w.store.get('proj/DEV')).toMatchObject({ background: false })
+    await shell($, w, 'b1')
+    await $.tool.call({ tool: 'TaskStop', tool_use_id: 'u-stop9', task_id: 'b9' } as any)
+    w.isError = true
+    await $.tool.call({ tool: 'TaskStop', tool_use_id: 'u-stop1', task_id: 'b1' } as any)
+    w.isError = false
+    await turnEnd($)
+    expect(w.store.get('proj/DEV')).toMatchObject({ background: true, shells: ['b1'] })
+    await turnStart($)
+    await $.tool.call({ tool: 'TaskStop', tool_use_id: 'u-stop2', shell_id: 'b1' } as any)
+    await turnEnd($)
+    expect(w.store.get('proj/DEV')).toMatchObject({ background: false, shells: [] })
   })
 
-  test('the shell survives a reload, and goes with the key at the session end', async ($, on) => {
+  test("a notification of another task, or with no status, ends no shell; a subagent's turn end sets nothing", async ($, on) => {
+    const w = world(on)
+    await start($, 'DEV:proj')
+    await turnStart($)
+    await shell($, w, 'b1')
+    await turnEnd($, 'agent-1')
+    expect(w.store.get('proj/DEV')).toMatchObject({ state: 'working', background: false })
+    await finishes($, 'b7')
+    await says($, '<task-notification>\n<task-id>b1</task-id>\n<summary>still running</summary>\n</task-notification>', 'task-notification')
+    await turnEnd($)
+    expect(w.store.get('proj/DEV')).toMatchObject({ state: 'idle', background: true, shells: ['b1'] })
+  })
+
+  test("only a Bash call's task counts: another tool's does not", async ($, on) => {
+    const w = world(on)
+    await start($, 'DEV:proj')
+    await turnStart($)
+    w.background = 'a1'
+    await $.tool.call({ tool: 'Agent', tool_use_id: 'u-agent', prompt: 'go', run_in_background: true } as any)
+    w.background = null
+    await turnEnd($)
+    expect(w.store.get('proj/DEV')).toMatchObject({ background: false, shells: [] })
+  })
+
+  test('the shells survive a reload, and go with the key at the session end', async ($, on) => {
     const kept = {
       project: 'proj', role: 'QA', name: 'QA:proj', sessionId: 'sid-1',
-      state: 'idle', tool: null, since: START - 5_000, at: START - 5_000, context: 30, background: true,
+      state: 'idle', tool: null, since: START - 5_000, at: START - 5_000, context: 30, background: true, shells: ['b0'],
     }
     const w = world(on, { 'proj/QA': kept })
     await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
-    expect(w.store.get('proj/QA')).toMatchObject({ background: true })
+    expect(w.store.get('proj/QA')).toMatchObject({ background: true, shells: ['b0'] })
+    await finishes($, 'b0')
+    await turnStart($)
+    await turnEnd($)
+    expect(w.store.get('proj/QA')).toMatchObject({ background: false, shells: [] })
+    await turnStart($)
+    await shell($, w, 'b5')
+    await turnEnd($)
     await $.session.end({ reason: 'clear', sessionId: 'sid-1', resume: { id: 'sid-1' } } as any)
     w.sessionId = 'sid-2'
     await w.clock.advance(60_000)
-    expect(w.store.get('proj/QA')).toMatchObject({ sessionId: 'sid-2', background: false })
+    expect(w.store.get('proj/QA')).toMatchObject({ sessionId: 'sid-2', background: false, shells: [] })
   })
 
-  test('outside the squad, a Stop writes nothing', async ($, on) => {
+  test('outside the squad, a shell writes nothing', async ($, on) => {
     const w = world(on)
     await start($, 'modtest-1')
     await turnStart($)
-    await stops($, ['shell'])
+    await shell($, w, 'b1')
+    await turnEnd($)
     expect([...w.store.keys()]).toEqual([])
   })
 })
