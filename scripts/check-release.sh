@@ -2,7 +2,8 @@
 # Check scripts/release.sh (agent-squad #295) in a scratch repository with an origin of its own, and
 # a gh that records what it is asked and answers from fixtures; nothing reaches GitHub. A tag that
 # is not annotated, not on origin, or not the same object there, one that already has a Release,
-# and one whose CHANGELOG has no entry are refused, and nothing is created. A dry run builds the
+# one whose commit main's CI has not passed (agent-squad #604), and one whose CHANGELOG has no entry
+# are refused, and nothing is created, by a dry run either. A dry run builds the
 # package, its checksum and the notes, and creates nothing. A run creates the Release with them, and
 # leaves nothing behind. --downloads prints each Release's downloads of its package.
 # shellcheck disable=SC2016 # the checks' bash -c bodies take their values as arguments, unexpanded
@@ -39,6 +40,12 @@ sha_of() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum 
 # releases.json, and fails when GH_API_FAILS is set. `api repos/gzurl/agent-squad/releases/tags/<tag>
 # --jq <filter>` runs it on a Release whose assets are created/'s files, each with its digest, the
 # SHA-256 GitHub computes (agent-squad #330): none when GH_DIGEST is none, a wrong one when it is wrong.
+# `api graphql` writes the commit it is asked about to ci.oid, and runs its --jq filter on that
+# commit's check rollup (agent-squad #604), which GH_CI picks: passed (the default), running,
+# failed, none (no check of main's), empty (no check at all) or unknown (a commit GitHub does not
+# have); with GH_CI=fails, gh fails. Every rollup but the last two also holds what is not main's CI:
+# a failed check of a branch's push, a failed check of a pull request, which has no branch, and a
+# status.
 mkdir -p "$lab/bin" "$lab/created" "$lab/tmp"
 cat > "$lab/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -62,6 +69,28 @@ case "${1:-} ${2:-}" in
       esac
       printf '{"name": "%s", "digest": %s}\n' "${file##*/}" "$digest"
     done | jq -s '{assets: .}' | jq -r "$4" ;;
+  "api graphql")
+    [ "${GH_CI:-passed}" != fails ] || exit 1
+    filter=""
+    for ((i = 3; i <= $#; i++)); do
+      case "${!i}" in
+        oid=*) echo "${!i#oid=}" > "$lab/ci.oid" ;;
+        --jq) next=$((i + 1)); filter="${!next}" ;;
+      esac
+    done
+    jq -n --arg ci "${GH_CI:-passed}" '
+      def check($name; $status; $conclusion; $branch):
+        {name: $name, status: $status, conclusion: $conclusion, checkSuite: {branch: (if $branch then {name: $branch} else null end)}};
+      [check("checks"; "COMPLETED"; "FAILURE"; "feat/x"), check("label"; "COMPLETED"; "FAILURE"; null), {}] as $others
+      | {passed: [check("checks"; "COMPLETED"; "SUCCESS"; "main"), check("mods"; "COMPLETED"; "SKIPPED"; "main")],
+         running: [check("checks"; "COMPLETED"; "SUCCESS"; "main"), check("install"; "QUEUED"; null; "main"),
+                   check("coverage"; "IN_PROGRESS"; null; "main"), check("coverage"; "IN_PROGRESS"; null; "main")],
+         failed: [check("mods"; "COMPLETED"; "CANCELLED"; "main"), check("install"; "IN_PROGRESS"; null; "main"),
+                  check("coverage"; "COMPLETED"; "FAILURE"; "main"), check("checks"; "COMPLETED"; "SUCCESS"; "main")],
+         none: []}[$ci] as $main
+      | {data: {repository: {object: (if $ci == "unknown" then null
+          elif $ci == "empty" then {statusCheckRollup: null}
+          else {statusCheckRollup: {contexts: {nodes: ($main + $others)}}} end)}}}' | jq -r "$filter" ;;
   "api --paginate")
     [ -z "${GH_API_FAILS:-}" ] && [ "${3:-}" = repos/gzurl/agent-squad/releases ] && [ "${4:-}" = --jq ] || exit 1
     jq -r "$5" "$lab/releases.json" ;;
@@ -117,9 +146,10 @@ for args in "" "v" "49" "--dry-run" "--dry-run v2 v3" "--downloads v2" "v2 --dry
 done
 
 # 2. What is refused: exit 1, saying why, and no Release created.
-# `refused <case> <message> <tag>` runs release.sh on the tag and passes when it exits 1 saying so.
+# `refused <case> <message> <argument...>` runs release.sh with the arguments, a tag and perhaps
+# --dry-run before it, and passes when it exits 1 saying so.
 refused() {
-  run "$3"
+  run "${@:3}"
   if [ "$code" -eq 1 ] && [ "$out" = "release: $2" ] && [ ! -e "$lab/create.args" ]; then
     pass "$1: exit 1, saying so, nothing created"
   else
@@ -132,6 +162,24 @@ refused "a tag origin does not have" "origin does not have v3 as this checkout h
 refused "a tag origin has as another object" "origin does not have v4 as this checkout has it; push the tag first" v4
 refused "a tag whose CHANGELOG has no entry for it" "CHANGELOG.md at v5 has no entry for v5" v5
 GH_RELEASED=v2 refused "a tag that already has a Release" "v2 already has a Release" v2
+#    main's CI on the tag's commit (agent-squad #604): running, failed, or not run there, the
+#    Release waits, and a dry run says the same and builds nothing. A failed check is named before a
+#    running one, and what is not main's CI is not counted.
+commit="$(git -C "$repo" rev-parse 'v2^{commit}')"
+for dry in "" --dry-run; do
+  GH_CI=running refused "main's CI still running${dry:+, $dry}" \
+    "main's CI on v2's commit, ${commit:0:7}, is still running (coverage, install); publish v2 once it has passed" $dry v2
+  GH_CI=failed refused "main's CI failed${dry:+, $dry}" \
+    "main's CI on v2's commit, ${commit:0:7}, failed (coverage, mods); publish v2 once it passes" $dry v2
+  for kind in none empty unknown; do
+    GH_CI="$kind" refused "no check of main's on the commit ($kind)${dry:+, $dry}" \
+      "main's CI has not run on v2's commit, ${commit:0:7}; publish v2 once it has run there and passed" $dry v2
+  done
+  GH_CI=fails refused "main's CI that gh cannot read${dry:+, $dry}" "gh cannot read main's CI on v2's commit, ${commit:0:7}" $dry v2
+done
+check "and builds nothing" [ -z "$(ls -A "$lab/tmp")" ]
+check "the CI read is of the tag's commit, not of the tag's own object" \
+  bash -c '[ "$(cat "$1")" = "$2" ] && [ "$2" != "$(git -C "$3" rev-parse v2)" ]' _ "$lab/ci.oid" "$commit" "$repo"
 out="$(cd "$lab" && "$release" v2 2>&1)"
 code=$?
 check "outside a checkout it exits 1, saying so" \

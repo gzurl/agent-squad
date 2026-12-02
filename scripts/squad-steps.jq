@@ -18,6 +18,12 @@ def closes: [(.closingIssuesReferences // [])[].number]
 def closes_on_purpose: [.body // "" | scan("\\bCloses #([0-9]+)") | .[0] | tonumber];
 def stray_links: closes_on_purpose as $meant | [(.closingIssuesReferences // [])[].number | select(IN($meant[]) | not)];
 
+# Whether a PR is the version PR of the release whose plan issue is $plan (SQUAD.md §3): it names
+# the plan issue ("Part of #N") and closes no issue (agent-squad #384), or closes none on purpose
+# though GitHub links it to one (agent-squad #461). squad-plan.sh finds it open, then merged.
+def version_pr_of($plan): (closes == [] or (closes_on_purpose == [] and stray_links != []))
+  and any(.body // "" | scan("(?i)\\bpart of #([0-9]+)"); .[0] | tonumber == $plan);
+
 # The role whose signature opens a text's first line (SQUAD.md §6), in bold or not, and whose first
 # line then matches the regular expression $rest; null when none does.
 def signed($rest): (split("\n") | first // "" | gsub("\\*\\*"; "")) as $line

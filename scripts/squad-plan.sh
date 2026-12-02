@@ -16,9 +16,11 @@
 # the repository tracks SQUAD.md with a Version: line, as the method's own repository does, and the
 # milestone's title starts with vN, the version PR comes before them, and the tag, the Release, the
 # release's timeline posted on the plan issue (agent-squad #584) and the install here after them,
-# the tag waiting for every step to be ticked. While the version PR is open, its row shows it as an
-# issue's row shows its PR: the version PR names the plan issue ("Part of #N") and closes no issue
-# (SQUAD.md §3, agent-squad #384). One that GitHub links to an issue all the same, through words
+# the tag waiting for every step to be ticked, then for main's CI on the version PR's merge to
+# pass, which its row shows until the Release is published, the Release waiting for it too
+# (agent-squad #604). While the version PR is open, its row shows it as an issue's row shows its
+# PR: the version PR names the plan issue ("Part of #N") and closes no issue (SQUAD.md §3,
+# agent-squad #384). One that GitHub links to an issue all the same, through words
 # other than "Closes #N", still shows there, with that issue named (agent-squad #461). Everything
 # comes from GitHub, except the install, which comes from .agent-squad/install.log of the main
 # checkout: a release is installed once the last install brought it in or a later one (agent-squad
@@ -144,9 +146,7 @@ table() {
     [$issues[0][].number] as $ours | map(select(any(closes[]; IN($ours[]))))' "$work/open-prs.json" > "$work/prs.json" \
     || die "cannot read the open pull requests"
   jq -c -L "$here" --argjson plan_issue "$(jq .number <<<"$plan")" 'include "squad-steps";
-    map(select((closes == [] or (closes_on_purpose == [] and stray_links != []))
-      and any(.body // "" | scan("(?i)\\bpart of #([0-9]+)"); .[0] | tonumber == $plan_issue)))
-    | sort_by(.number) | .[-1:]' "$work/open-prs.json" > "$work/version-pr.json" \
+    map(select(version_pr_of($plan_issue))) | sort_by(.number) | .[-1:]' "$work/open-prs.json" > "$work/version-pr.json" \
     || die "cannot read the open pull requests"
   : > "$work/verdicts.jsonl"
   for pr in $(jq -r '.[] | select(.isDraft | not) | .number' "$work/prs.json" "$work/version-pr.json"); do
@@ -178,10 +178,35 @@ table() {
       posted="$(jq -c -L "$here" 'include "squad-steps"; add // [] | timeline_post | .html_url // null' "$work/comments.json")" \
         || die "cannot read the comments of the plan issue"
     fi
-    release="$(jq -c --argjson charter "$charter" --argjson version "$version" --argjson tagged "$tagged" --argjson by "${installed:-null}" \
-      --argjson posted "$posted" \
-      '{charter: $charter, version: $version, tagged: $tagged, published: (add // [] | any(.[]; .tag_name == "v\($version)")),
-        posted: $posted, installed: ($by != null and $by >= $version), installed_by: $by}' "$work/releases.json")" || die "cannot read the Releases"
+    published="$(jq --arg tag "v$version" 'add // [] | any(.[]; .tag_name == $tag)' "$work/releases.json")" \
+      || die "cannot read the Releases"
+    # The version PR once merged, with main's CI on its merge, the commit the tag names
+    # (agent-squad #604), from its version on main until the Release is published: among the PRs of
+    # this repository that reference the plan issue, the merged one that is its version PR, as an
+    # open one is, the highest-numbered of several; null when none is.
+    merged=null
+    if [ "$charter" -ge "$version" ] && [ "$published" = false ]; then
+      # shellcheck disable=SC2016 # the $ are GraphQL's variables
+      gh api graphql --paginate --slurp -F owner="${repo%%/*}" -F name="${repo#*/}" -F number="$(jq .number <<<"$plan")" -f query='
+        query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+          repository(owner: $owner, name: $name) { issue(number: $number) {
+            timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor }
+              nodes { ... on CrossReferencedEvent { isCrossRepository source { ... on PullRequest {
+                number merged body closingIssuesReferences(first: 10) { nodes { number } }
+                mergeCommit { oid statusCheckRollup { contexts(first: 100) { nodes { __typename
+                  ... on CheckRun { status conclusion } ... on StatusContext { state } } } } } } } } } } } } }' \
+        </dev/null > "$work/references.pages" || die "cannot read the PRs that reference the plan issue, as gh says above"
+      merged="$(jq -c -L "$here" --argjson plan_issue "$(jq .number <<<"$plan")" 'include "squad-steps";
+        [.[].data.repository.issue.timelineItems.nodes[] | select(.isCrossRepository == false and .source.merged == true) | .source
+          | {number, body, closingIssuesReferences: .closingIssuesReferences.nodes, merge: .mergeCommit.oid,
+             statusCheckRollup: (.mergeCommit.statusCheckRollup.contexts.nodes // [])}
+          | select(version_pr_of($plan_issue))] | sort_by(.number) | last' "$work/references.pages")" \
+        || die "cannot read the PRs that reference the plan issue"
+    fi
+    release="$(jq -nc --argjson charter "$charter" --argjson version "$version" --argjson tagged "$tagged" --argjson by "${installed:-null}" \
+      --argjson published "$published" --argjson posted "$posted" --argjson merged "$merged" \
+      '{charter: $charter, version: $version, tagged: $tagged, published: $published, merged: $merged,
+        posted: $posted, installed: ($by != null and $by >= $version), installed_by: $by}')" || die "cannot read the Releases"
   fi
 
   # The table, in the CEO's format (agent-squad #370): a title line, then one row per issue, then
@@ -273,7 +298,8 @@ table() {
     # is there, and the install. The version PR, while it is
     # open, shows as an issue'"'"'s PR does, whether the milestone'"'"'s issues are closed or not. The tag
     # waits for the version PR, then for each step not ticked, named by its row; with no step, for
-    # the version PR alone. Elsewhere, the plan'"'"'s steps alone.
+    # the version PR alone; then for main'"'"'s CI on the version PR'"'"'s merge to pass, and so
+    # does the Release (agent-squad #604). Elsewhere, the plan'"'"'s steps alone.
     (if $release == null then [$checklist[] | step_row(false)]
        else
          ($release.charter >= $release.version) as $versioned
@@ -286,17 +312,27 @@ table() {
                elif $waits then {state: "⚪ \($waits)", next: "—"}
                else {state: "⚪ not started", next: "CTO: open it"} end)]
            + [$checklist[] | step_row($versioned | not)]
+           # main'"'"'s CI on the version PR'"'"'s merge, the commit the tag names
+           # (agent-squad #604): ✅ passed, ⏳ running, ❌ failed, ⚪ not run, or not run as far
+           # as the plan can tell, when no merged PR is the version PR; and the CTO'"'"'s step
+           # until it has passed.
+           + [($release.merged | if . == null then "⚪" else {"CI ✅": "✅", "CI ⏳": "⏳", "CI ❌": "❌", "no CI": "⚪"}[ci] end) as $ci
+            | ($release.merged | if . == null then "main'"'"'s CI ⚪, no merged version PR"
+               else "main'"'"'s CI \($ci) on `\(.merge[0:7])`" end) as $main_ci
+            | {"✅": null, "⏳": "—", "❌": "CTO: make main'"'"'s CI pass", "⚪": "CTO: check main'"'"'s CI"}[$ci] as $ci_next
            # An install by a later release names it.
-           + [(if $release.installed and $release.installed_by > $release.version then " by v\($release.installed_by)" else "" end) as $by_later
+            | (if $release.installed and $release.installed_by > $release.version then " by v\($release.installed_by)" else "" end) as $by_later
             | ($release.tagged and $release.published and $release.posted != null and $release.installed) as $done
             | {step: "Tag, Release, install here", who: "CTO",
              state: (if $done then "✅ done, [timeline](\($release.posted))\(if $by_later == "" then "" else ", installed\($by_later)" end)"
                      elif ($release.tagged | not) and ($versioned | not) then "⚪ waits for the version PR"
                      elif ($release.tagged | not) and $unticked != [] then "⚪ waits for \($unticked_names)"
-                     elif $release.tagged | not then "⚪ not tagged yet"
-                     else "⏳ tag ✅, Release \(if $release.published then "✅" else "⚪" end), timeline \(if $release.posted then "[✅](\($release.posted))" else "⚪" end), install \(if $release.installed then "✅\($by_later)" else "⚪" end)" end),
+                     elif ($release.tagged | not) and $ci == "✅" then "⚪ not tagged yet, \($main_ci)"
+                     elif $release.tagged | not then "\(if $ci == "⏳" then "⏳" else "⚠️" end) not tagged yet, \($main_ci)"
+                     else "⏳ tag ✅, \(if $release.published then "" else "CI \($ci), " end)Release \(if $release.published then "✅" else "⚪" end), timeline \(if $release.posted then "[✅](\($release.posted))" else "⚪" end), install \(if $release.installed then "✅\($by_later)" else "⚪" end)" end),
              next: (if $done then "—"
                     elif ($release.tagged | not) and (($versioned | not) or $unticked != []) then "—"
+                    elif ($release.published | not) and $ci_next != null then $ci_next
                     elif $release.tagged | not then "CTO: tag it"
                     elif $release.published | not then "CTO: publish the Release"
                     elif $release.posted == null then "CTO: post the timeline" else "CTO: install it here" end)}]
