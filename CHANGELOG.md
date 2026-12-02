@@ -1,5 +1,23 @@
 # Changelog
 
+## v80 — 2026-12-02
+- **A release is tagged on green CI** (#604, the CEO's choice; found by QA in v79's release
+  checks). §3: in every project, a release's tag waits for the CI of the branch it is cut from,
+  `main` or a release branch, to have run on the commit the tag names and passed. Where `SQUAD.md`
+  carries a `Version:` line, the plan's tag row shows that CI and offers the tag only once it has
+  passed.
+- **The band shows from a restarted session's start** (#607, found by another project's CEO). On
+  v79 a session restarted with `/exit` and `claude --resume` showed no band until its first prompt;
+  it now shows at once, and a new session's from its first prompt, as the README says.
+- **This repository's own CI and release** (#602, #603, #604, found by QA). CI can be started by
+  hand (`gh workflow run ci.yml --ref <branch>`) when GitHub starts no run, as during an Actions
+  outage; `scripts/release.sh` refuses to publish a Release whose commit's CI on `main` has not
+  passed; and the coverage job no longer fails on a line of `squad-timeline.sh` that kcov dropped,
+  which the script now exits on, printing and exiting as before. Nothing changes for a project.
+- **Upgrading from v79:** nothing by hand. §3 changes. Restart the three sessions to load the new
+  board, with `/restart` where Claude Code offers it or with `/exit` and `claude --resume` from
+  the main checkout (README, *Upgrade*).
+
 ## v79 — 2026-12-02
 - **An upgrade no longer relies on `/restart`** (#596, found by the CEO). Claude Code shows
   `/restart` to some accounts and not to others. Wherever the squad asks for a restart (§7,
