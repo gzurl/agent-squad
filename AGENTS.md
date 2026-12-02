@@ -145,7 +145,8 @@ Your session name tells you who you are: `CTO:agent-squad`, `DEV:agent-squad` or
 - When GitHub starts no CI run on a push to `main` or on a PR's head, as it did during an Actions
   outage on 2026-12-02, start one by hand: `gh workflow run ci.yml --ref <branch>`, `main` or the
   PR's branch (#602). A run started so counts for the merge gate and the tag like any other on that
-  commit.
+  commit, though on a PR's branch it tests the head as it is, not merged with `main` as the PR's
+  own run does.
 - The coverage job fails on its own when the total or any script that `scripts/ci-coverage.sh`
   measures is below 100 %, or when a test fails under kcov; the line under its summary's heading
   says which (#507). Its green can be trusted as the other jobs' is. kcov drops some lines that
