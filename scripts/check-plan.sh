@@ -836,8 +836,8 @@ CROSS_REFERENCED_EVENT|cannot read the PRs that reference the plan issue, as gh 
 actions/runs|cannot read the CI on the version PR's merge, as gh says above
 issue edit|cannot write the plan issue #10, as gh says above
 CASES
-#    The PRs that reference the plan issue, or the CI on the version PR's merge, garbled: the run
-#    stops too (agent-squad #604).
+#    The PRs that reference the plan issue, the CI on the version PR's merge, or the Releases,
+#    garbled: the run stops too (agent-squad #604).
 cp "$W/references-10.json" "$W/references.kept" && echo '<html>' > "$W/references-10.json"
 run --update
 check "the PRs that reference the plan issue garbled: exit 1, cannot read the PRs that reference the plan issue" \
@@ -847,6 +847,11 @@ run --update
 check "the CI on the version PR's merge garbled: exit 1, cannot read the CI on the version PR's merge" \
   bash -c '[ "$1" -eq 1 ] && [ "$(tail -1 <<<"$2")" = "plan: cannot read the CI on the version PR'"'"'s merge" ]' _ "$code" "$out"
 rm "$W/references-10.json" "$W/runs-2020202aaaa@main.json"
+echo '<html>' > "$W/releases.json"
+run --update
+check "the Releases garbled: exit 1, cannot read the Releases" \
+  bash -c '[ "$1" -eq 1 ] && [ "$(tail -1 <<<"$2")" = "plan: cannot read the Releases" ]' _ "$code" "$out"
+echo '[]' > "$W/releases.json"
 #    Once the release is tagged, the plan issue's comments are read for the timeline's post: a read
 #    that fails, or a garbled answer, stops the run too (agent-squad #584).
 echo '[{"ref": "refs/tags/v55"}]' > "$W/refs.json"
