@@ -5,7 +5,9 @@
 # the one it adds, and leaves the other labels alone; `none` removes all four; the read-back passes
 # only on exactly the state asked for. An issue set in progress is followed by a line that reminds
 # its owner of the state it owes (#521). A read-back that finds two states, or a status label with
-# another emoji, fails; so do a failed edit and a failed read, with gh's message. Bad usage exits 2
+# another emoji, fails, after reading the labels again three times; a read-back that GitHub serves
+# from before the edit, at first or up to the third time, passes once the edit shows (agent-squad
+# #593); so do a failed edit and a failed read fail, with gh's message. Bad usage exits 2
 # with nothing sent to GitHub, and the script passes gh no input of its own. A number of the other
 # kind, an issue's for a PR or the converse, is refused before anything is written (agent-squad
 # #375). Nothing reaches GitHub.
@@ -53,7 +55,9 @@ IN_PROGRESS="🚧 status:in-progress" IN_REVIEW="👀 status:in-review" BLOCKED=
 # is logged to $CALLS, one argument per line after a `call` line, with what it read on its input.
 # `gh <issue|pr> edit <n> --add-label <l> --remove-label <l>...` applies the edit, unless
 # STUB_EDIT=fail, which fails as gh does on a label the repository lacks, or STUB_EDIT=ignored,
-# which changes nothing, as when someone else edits the labels at the same moment. `gh api
+# which changes nothing, as when someone else edits the labels at the same moment; with STUB_STALE=n,
+# the n reads that follow the edit answer the labels from before it, as a read GitHub serves stale
+# can (agent-squad #593). `gh api
 # repos/{owner}/{repo}/issues/<n> --jq <filter>` answers with the labels, and with a pull_request
 # key when ITEM_KIND is pr, as the API answers for a PR, unless STUB_READ=fail, which fails every
 # read, or STUB_READ=back, which fails every read after the first, or STUB_READ=hang, which never
@@ -69,6 +73,7 @@ case "$1 $2" in
       exit 1
     fi
     [ "${STUB_EDIT:-}" != ignored ] || exit 0
+    if [ -n "${STUB_STALE:-}" ]; then cp "$LABELS" "$LABELS.before" && echo "$STUB_STALE" > "$LABELS.stale"; fi
     shift 3
     while [ $# -gt 0 ]; do
       case "$1" in
@@ -86,20 +91,27 @@ case "$1 $2" in
       exit 1
     fi
     [ "$3" = --jq ] || exit 1
-    jq -R . "$LABELS" | jq -s --arg kind "${ITEM_KIND:-issue}" \
+    answer="$LABELS"
+    if [ -s "$LABELS.stale" ] && [ "$(cat "$LABELS.stale")" -gt 0 ]; then
+      answer="$LABELS.before" && echo "$(($(cat "$LABELS.stale") - 1))" > "$LABELS.stale"
+    fi
+    jq -R . "$answer" | jq -s --arg kind "${ITEM_KIND:-issue}" \
       '{labels: map({name: .})} + (if $kind == "pr" then {pull_request: {}} else {} end)' | jq -r "$4" ;;
   *) exit 1 ;;
 esac
 GH
 chmod +x "$lab/bin/gh"
 export PATH="$lab/bin:$PATH" LABELS="$lab/labels" CALLS="$lab/calls"
+# The reads that follow a stale one come at once; a case below runs with the pause the script
+# takes by default.
+export SQUAD_STATUS_PAUSE=0
 
 # `labels <label>...` gives the item those labels; `run <args>...` runs the script on it, with an
 # input of its own, into out and code, after clearing the log. The item is of the kind the run
 # names, unless ITEM_KIND says otherwise.
 labels() { printf '%s\n' "$@" > "$LABELS"; }
 run() {
-  : > "$CALLS" && : > "$PLAN_CALLS"
+  : > "$CALLS" && : > "$PLAN_CALLS" && rm -f "$LABELS.stale"
   out="$(echo "the caller's input" | ITEM_KIND="${ITEM_KIND:-${1:-}}" "$set_status" "$@" 2>&1)"
   code=$?
 }
@@ -164,8 +176,9 @@ check "gh reads no input of the caller's" bash -c '! grep -q "^input: ." "$1"' _
 #    left where none was asked.
 labels "$IN_PROGRESS" "$IN_REVIEW"
 STUB_EDIT=ignored run issue 9 in-review
-check "two states after the edit: exit 1, naming both" \
-  bash -c '[ "$1" -eq 1 ] && [ "$2" = "$3" ]' _ "$code" "$out" "status FAILED: issue #9 carries $IN_PROGRESS, $IN_REVIEW, where $IN_REVIEW was asked"
+check "two states after the edit: exit 1, naming both, after four reads of the labels" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" = "$3" ] && [ "$4" = "api issue api api api api " ]' _ "$code" "$out" \
+  "status FAILED: issue #9 carries $IN_PROGRESS, $IN_REVIEW, where $IN_REVIEW was asked" "$(calls)"
 labels "🔵 status:in-review"
 STUB_EDIT=ignored run pr 9 in-review
 check "a status label with another emoji is not the one asked for" \
@@ -176,6 +189,39 @@ check "a state left where none was asked" has "status FAILED: issue #9 carries $
 labels "✨ feature"
 STUB_EDIT=ignored run issue 9 blocked
 check "and no state where one was asked" has "status FAILED: issue #9 carries no status label, where $BLOCKED was asked"
+
+# 4b. A read-back that GitHub serves from before the edit (agent-squad #593): the labels are read
+#     again, up to four reads in all, and the state passes once the edit shows; a read that still
+#     shows the labels from before it at the fourth fails, naming what it read.
+for stale in 1 3; do
+  labels "$IN_REVIEW" "🔴 P1"
+  STUB_STALE=$stale run pr 9 in-progress
+  check "a read-back stale $stale time(s): exit 0, the state read at read $((stale + 1))" \
+    bash -c '[ "$1" -eq 0 ] && [ "$2" = "status: PR #9 is $3" ] && [ "$4" = "api pr$5 " ]' _ "$code" "$out" "$IN_PROGRESS" "$(calls)" \
+    "$(printf ' api%.0s' $(seq 0 "$stale"))"
+done
+check "and the table follows the state read back" bash -c '[ "$(cat "$1")" = "--update | input: " ]' _ "$PLAN_CALLS"
+labels "$IN_REVIEW" "🔴 P1"
+STUB_STALE=4 run pr 9 in-progress
+check "stale at all four reads: exit 1, naming what the last read found, and no table update" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" = "status FAILED: PR #9 carries $3, where $4 was asked" ] && [ "$5" = "api pr api api api api " ] && [ ! -s "$6" ]' \
+  _ "$code" "$out" "$IN_REVIEW" "$IN_PROGRESS" "$(calls)" "$PLAN_CALLS"
+#     The reads come a second apart by default, and with a SQUAD_STATUS_PAUSE that is no whole
+#     number; a failed edit is read back once, since reading again cannot change what it did.
+for pause in unset abc; do
+  labels "$IN_REVIEW"
+  started=$SECONDS
+  if [ "$pause" = unset ]; then
+    (unset SQUAD_STATUS_PAUSE && STUB_STALE=2 run pr 9 in-progress && echo "$code" > "$lab/code")
+  else
+    (SQUAD_STATUS_PAUSE=$pause STUB_STALE=2 run pr 9 in-progress && echo "$code" > "$lab/code")
+  fi
+  check "a pause $pause: two seconds or more for three reads, then exit 0" \
+    bash -c '[ "$(cat "$1")" -eq 0 ] && [ "$2" -ge 2 ]' _ "$lab/code" "$((SECONDS - started))"
+done
+labels "$IN_PROGRESS"
+STUB_EDIT=fail STUB_STALE=3 run issue 5 blocked
+check "a failed edit: one read-back, not four" bash -c '[ "$1" -eq 1 ] && [ "$2" = "api issue api " ]' _ "$code" "$(calls)"
 
 # 5. A failed edit fails, with gh's message, and says what the item carries; so does a failed read,
 #    and both together.
