@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { asks, says, START, start, stops, test, turnEnd, turnStart, world } from './world'
+import { asks, finishes, says, shell, START, start, test, turnEnd, turnStart, world } from './world'
 
 // The board in the CTO's session (agent-squad #205, #212, #217, #222, #235, #240, #244, #247): one
 // line above the prompt, between two blue rules: each agent of its own project in the order CTO,
@@ -532,13 +532,15 @@ describe('a background shell after the turn (agent-squad #264)', () => {
     await start($, 'CTO:proj')
     await turnStart($)
     await $.tool.call({ tool: 'Bash', tool_use_id: 'u-cto', command: 'gh pr checkout 265' } as any)
-    await stops($, ['shell'])
+    await shell($, w, 'b1')
+    await turnEnd($)
     await w.clock.advance(3_000)
     const running = await band($)
     expect(await running.part('CTO')).toBe(`${MARK.background} ${SIGN.CTO}CTO: https://github.com/o/r/pull/265PR #265`)
     await running.ui.unmount()
+    await finishes($, 'b1')
     await turnStart($)
-    await stops($)
+    await turnEnd($)
     await w.clock.advance(3_000)
     const done = await band($)
     expect(await done.part('CTO')).toBe(`${MARK.idle} ${SIGN.CTO}CTO`)

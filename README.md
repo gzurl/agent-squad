@@ -379,7 +379,11 @@ The states:
 The CTO's context shows once it reaches 90% of its window, as `(ctx: 96%)` right after its role.
 
 The board is a Claude Code mod, which the installer enables for this project alone. It needs Claude
-Code 2.1.287 or later; with an older one, the squad works without it. It only watches: it never
+Code 2.1.287 or later; with an older one, the squad works without it. It hears only the mod API's
+own events, none of Claude Code's classic hook events, which Claude Code's security default skips
+for the mods a person installs under the managed settings of a Team or Enterprise plan: so the
+board runs there too. It reads each session's name from the end of that session's transcript, on
+this machine. It only watches: it never
 answers a prompt for you, runs no command, and makes no network call, and the one file it writes
 is each session's record in `.agent-squad/sessions/`, the release that session loaded, which
 `/squad-resume` reads. The latest release, which the

@@ -33,6 +33,9 @@ export type BoardAgent = {
   autopilot?: boolean
   // Whether the session's last turn ended with a background shell still running (agent-squad #264).
   background?: boolean
+  // The background shells the session started and has not heard the end of, by their task ids, kept
+  // so that a reload knows them (agent-squad #595). A key from an older board has none.
+  shells?: string[]
   // The release the session's board loaded, as `v53`; null when it could not be read. A key from a
   // board before agent-squad #362 has none.
   release?: string | null
