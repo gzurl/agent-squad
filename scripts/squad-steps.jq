@@ -2,11 +2,12 @@
 # open PR or of an issue in progress, and what that step is. squad-stalls.sh pings the owner of a
 # step that has stalled, and squad-plan.sh shows each step in the plan of the release in progress;
 # both include this module (`jq -L <scripts> 'include "squad-steps"; …'`), so that they never
-# disagree, and so do squad-merge-gate.sh, for a PR's stray closing links, and squad-timeline.sh,
-# for a PR's author, what a plan issue is, which PR closes no issue on purpose and which comment is
-# a timeline's post. Each step is {owner, step, short}: the role that owns it ("requested" for a
-# reviewer requested on GitHub, then named in `reviewers`), the sentence the stall watch prints, and
-# the few words the plan's table shows.
+# disagree, and so do squad-merge-gate.sh, for a PR's stray closing links, squad-timeline.sh, for
+# a PR's author, what a plan issue is, which PR closes no issue on purpose and which comment is a
+# timeline's post, and agent-squad's own release.sh, for main's CI on a tag's commit. Each step is
+# {owner, step, short}: the role that owns it ("requested" for a reviewer requested on GitHub, then
+# named in `reviewers`), the sentence the stall watch prints, and the few words the plan's table
+# shows.
 
 # The issues a PR closes, as GitHub names them or as its description says ("Closes #N").
 def closes: [(.closingIssuesReferences // [])[].number]
@@ -17,6 +18,27 @@ def closes: [(.closingIssuesReferences // [])[].number]
 # that issue all the same: such an issue is a stray link (agent-squad #461).
 def closes_on_purpose: [.body // "" | scan("\\bCloses #([0-9]+)") | .[0] | tonumber];
 def stray_links: closes_on_purpose as $meant | [(.closingIssuesReferences // [])[].number | select(IN($meant[]) | not)];
+
+# Whether a PR is the version PR of the release whose plan issue is $plan (SQUAD.md §3): it names
+# the plan issue ("Part of #N") and closes no issue (agent-squad #384), or closes none on purpose
+# though GitHub links it to one (agent-squad #461). squad-plan.sh finds it open, then merged.
+def version_pr_of($plan): (closes == [] or (closes_on_purpose == [] and stray_links != []))
+  and any(.body // "" | scan("(?i)\\bpart of #([0-9]+)"); .[0] | tonumber == $plan);
+
+# A branch's CI on a commit (agent-squad #604), given GitHub Actions' runs of that commit on that
+# branch: those a push there started, and those started by hand (agent-squad #602), the latest run
+# of each workflow deciding, at its latest attempt. Runs of other events, such as an issue's triage,
+# which GitHub runs on the default branch's head, are not its CI. {state, runs}: "passed", "failed"
+# or "running" with the address of each run that is, or "none". squad-plan.sh shows it for the
+# version PR's merge, and release.sh waits for it.
+def branch_ci: map(select(.event == "push" or .event == "workflow_dispatch"))
+  | group_by(.workflow_id) | map(max_by(.run_number)) as $latest
+  | [$latest[] | select(.status == "completed" and (.conclusion | IN("success", "neutral", "skipped") | not))] as $failed
+  | [$latest[] | select(.status != "completed")] as $running
+  | if $latest == [] then {state: "none", runs: []}
+    elif $failed != [] then {state: "failed", runs: [$failed[].html_url]}
+    elif $running != [] then {state: "running", runs: [$running[].html_url]}
+    else {state: "passed", runs: []} end;
 
 # The role whose signature opens a text's first line (SQUAD.md §6), in bold or not, and whose first
 # line then matches the regular expression $rest; null when none does.

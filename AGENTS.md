@@ -106,24 +106,26 @@ Your session name tells you who you are: `CTO:agent-squad`, `DEV:agent-squad` or
 - A tag's tarball, which is what projects install, leaves out what [.gitattributes](.gitattributes)
   marks `export-ignore`: this repository's own conventions, CI, checks list and tests. A new file
   that only this repository uses goes there too.
-- After the merge, whoever merged tags the squash commit from a checkout of it, so that the tag
-  names the commit that was reviewed: in the main checkout `git pull --ff-only`, in a worktree
-  `git fetch && git switch --detach origin/main`; then
+- After the merge, whoever merged waits for `main`'s CI on the squash commit to pass (SQUAD.md §3,
+  #604): the plan's tag row shows it, and offers the tag only then. Then they tag the squash
+  commit from a checkout of it, so that the tag names the commit that was reviewed: in the main
+  checkout `git pull --ff-only`, in a worktree `git fetch && git switch --detach origin/main`; then
   `git tag -a vN -m "Charter vN: <summary>" HEAD && git push origin vN`. The pre-push gate lets the
   tag through without checks, since its commit is already on `main`. Then they publish the
   release (#295): `scripts/release.sh --dry-run vN` shows what it would create, and
-  `scripts/release.sh vN` creates the GitHub Release. Its title is the tag's message, its notes
-  are the CHANGELOG entry, and it carries `agent-squad-vN.tar.gz` alone, built with `git archive`,
-  so that an install downloads one asset and counts once (#330). GitHub keeps the package's SHA-256
-  as its digest: `release.sh` checks it after the upload, and the installer before it extracts the
-  package. A tag without a Release still installs, from its tarball, but its downloads go
-  uncounted. Then they post the release's timeline on its plan issue (SQUAD.md §3, #584):
-  `scripts/squad-timeline.sh --post vN` from the main checkout, whose script is `main`'s, since
-  the installed playbook may not have `--post` yet; the plan's tag row waits for that post. Then
-  they notify the agents of this repository
-  and the CTOs of the projects (`ListAgents`), who decide when their project takes the new
-  version. `scripts/release.sh --downloads` prints each version's downloads of its package: one
-  number per version, which is all GitHub tells.
+  `scripts/release.sh vN` creates the GitHub Release; both refuse, saying why, while `main`'s CI on
+  the tag's commit is running, has failed or has not run there. Its title is the tag's message,
+  its notes are the CHANGELOG entry, and it carries `agent-squad-vN.tar.gz` alone, built with
+  `git archive`, so that an install downloads one asset and counts once (#330). GitHub keeps the
+  package's SHA-256 as its digest: `release.sh` checks it after the upload, and the installer
+  before it extracts the package. A tag without a Release still installs, from its tarball, but
+  its downloads go uncounted. Then they post the release's timeline on its plan issue (SQUAD.md
+  §3, #584): `scripts/squad-timeline.sh --post vN` from the main checkout, whose script is
+  `main`'s, since the installed playbook may not have `--post` yet; the plan's tag row waits for
+  that post. Then they notify the agents of this repository and the CTOs of the projects
+  (`ListAgents`), who decide when their project takes the new version.
+  `scripts/release.sh --downloads` prints each version's downloads of its package: one number per
+  version, which is all GitHub tells.
 
 ## Stack and commands
 - bash, git ≥ 2.32, `jq`, `gh`, `uv` (the checks run shellcheck through `uvx`), and Claude Code

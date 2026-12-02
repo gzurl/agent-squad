@@ -10,8 +10,9 @@
 # when only the time changed; the plan issue's sub-issues kept in step with its milestone
 # (agent-squad #391), a write that another run made first taken as done (agent-squad #562); the
 # same table and sub-issues with a jq that ends its lines with CRLF, as on Windows
-# (agent-squad #405); no open milestone, and a milestone without a plan issue; a failed read or
-# write; bad usage. Nothing reaches GitHub.
+# (agent-squad #405); no open milestone, and a milestone without a plan issue; main's CI on the
+# merged version PR's commit, which the tag and the Release wait for (agent-squad #604); a failed
+# read or write; bad usage. Nothing reaches GitHub.
 # shellcheck disable=SC2016 # the checks' bash -c bodies take their values as arguments
 set -u
 
@@ -70,14 +71,15 @@ set_parent() {
   jq --argjson id "$1" --argjson parent "$2" 'map(if .id == $id then .parent = $parent else . end)' "$W/issues.json" > "$W/issues.new"
   mv "$W/issues.new" "$W/issues.json"
 }
-filter="" slurp=false paginate=false endpoint="" milestone="" query="" method=GET sub=""
+filter="" slurp=false paginate=false endpoint="" milestone="" query="" method=GET sub="" number=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --jq) filter="$2"; shift 2 ;;
     --slurp) slurp=true; shift ;;
     --paginate) paginate=true; shift ;;
     -X) method="$2"; shift 2 ;;
-    -F) case "$2" in milestone=*) milestone="${2#milestone=}" ;; sub_issue_id=*) sub="${2#sub_issue_id=}" ;; esac; shift 2 ;;
+    -F) case "$2" in milestone=*) milestone="${2#milestone=}" ;; sub_issue_id=*) sub="${2#sub_issue_id=}" ;;
+          number=*) number="${2#number=}" ;; esac; shift 2 ;;
     -f) [[ "$2" != query=* ]] || query="${2#query=}"; shift 2 ;;
     -H) shift 2 ;;
     *) endpoint="$1"; shift ;;
@@ -85,13 +87,20 @@ while [ $# -gt 0 ]; do
 done
 case "$endpoint" in
   graphql)
-    # The closed issues come by pages, as gh paginates a query that takes $endCursor.
+    # Both queries come by pages, as gh paginates a query that takes $endCursor.
     # shellcheck disable=SC2016 # GraphQL's variable, not the shell's
     $paginate && $slurp && [[ "$query" == *'after: $endCursor'* ]] || exit 1
-    json="$(jq --argjson m "$milestone" '{data: {repository: {milestone: {issues: {nodes: [.[]
-      | select(.milestone == $m and .state == "closed" and .pull_request == null)
-      | {number, timelineItems: {nodes: (if .closer then [{closer: {number: .closer}}]
-          elif .commit then [{closer: {associatedPullRequests: {nodes: [.commit | numbers | {number: .}]}}}] else [{}] end)}}]}}}}}' "$W/issues.json")" ;;
+    if [[ "$query" == *CROSS_REFERENCED_EVENT* ]]; then
+      # The PRs that reference an issue (agent-squad #604): $W/references-<number>.json, which
+      # `referenced` writes, and none for an issue without one.
+      json="$(cat "$W/references-$number.json" 2>/dev/null || echo '{"data": {"repository": {"issue": {"timelineItems": {"nodes": []}}}}}')"
+    else
+      # The milestone's closed issues, each with what closed it.
+      json="$(jq --argjson m "$milestone" '{data: {repository: {milestone: {issues: {nodes: [.[]
+        | select(.milestone == $m and .state == "closed" and .pull_request == null)
+        | {number, timelineItems: {nodes: (if .closer then [{closer: {number: .closer}}]
+            elif .commit then [{closer: {associatedPullRequests: {nodes: [.commit | numbers | {number: .}]}}}] else [{}] end)}}]}}}}}' "$W/issues.json")"
+    fi ;;
   "repos/o/r/issues?state=open&per_page=100")
     json="$(jq --slurpfile milestones "$W/milestones.json" '[.[] | select(.state == "open") | del(.closer) | . as $issue
       | del(.commit) | .milestone = ($milestones[0] | map(select(.number == $issue.milestone)) | first | if . then {number, title, html_url} else null end)]' \
@@ -138,6 +147,11 @@ case "$endpoint" in
   "repos/o/r/releases?per_page=100") json="$(cat "$W/releases.json")" ;;
   # The plan issue's comments, among them the timeline's post (agent-squad #584).
   "repos/o/r/issues/"*"/comments?per_page=100") json="$(cat "$W/comments.json")" ;;
+  # GitHub Actions' runs of a commit on a branch (agent-squad #604): $W/runs-<commit>@<branch>.json,
+  # which `referenced` writes, and none for another commit or branch.
+  "repos/o/r/actions/runs?head_sha="*"&branch="*"&per_page=100")
+    runs="${endpoint#repos/o/r/actions/runs?head_sha=}" runs="${runs%&per_page=100}"
+    json="$(cat "$W/runs-${runs/&branch=/@}.json" 2>/dev/null || echo '{"workflow_runs": []}')" ;;
   *) exit 1 ;;
 esac
 ! $slurp || json="[$json]"
@@ -219,6 +233,34 @@ open_pr() {
 # `pr <number> <issue it closes> <head> <ci> [draft] [<reviewer requested>]` adds an open PR signed by
 # DEV that closes the issue.
 pr() { open_pr "$1" "**👨🏼‍💻[DEV]:** Closes #$2." "$2" "${@:3}"; }
+# `referenced <pr> <description> <issue GitHub links to it, or ""> <merge commit, "" while not
+# merged> <its CI: pass, fail, pending, none or empty> [cross]` makes a PR into main, of this
+# repository or with cross of another, reference the plan issue #10 (agent-squad #604): an event of
+# its timeline, which replaces any earlier one of that PR, and GitHub Actions' runs of its merge on
+# main. The CI's latest run decides: passed, a run started by hand after a push's failed one;
+# failed, a push's after one that passed; pending, one in progress. With none, the only run is an
+# issue's triage, which failed and is no CI; with empty, there is no run at all.
+# `referenced_by_issue` adds an issue's reference.
+referenced() {
+  local file="$W/references-10.json"
+  [ -f "$file" ] || echo '{"data": {"repository": {"issue": {"timelineItems": {"nodes": []}}}}}' > "$file"
+  jq --argjson n "$1" --arg body "$2" --arg linked "$3" --arg merge "$4" --arg cross "${6:-}" \
+    '.data.repository.issue.timelineItems.nodes |= map(select(.source.number != $n)) + [{isCrossRepository: ($cross == "cross"),
+      source: {number: $n, merged: ($merge != ""), body: $body, baseRefName: "main",
+        closingIssuesReferences: {nodes: [$linked | select(. != "") | {number: tonumber}]},
+        mergeCommit: (if $merge == "" then null else {oid: $merge} end)}}]' "$file" > "$W/new" && mv "$W/new" "$file"
+  [ -z "$4" ] || jq -n --arg ci "$5" --arg merge "$4" '
+    def run($id; $workflow; $event; $status; $conclusion; $number): {workflow_id: $workflow, name: "CI", event: $event,
+      status: $status, conclusion: $conclusion, run_number: $number, html_url: "https://github.com/o/r/actions/runs/\($id)"};
+    {workflow_runs: ({pass: [run(10; 1; "push"; "completed"; "failure"; 10), run(11; 1; "workflow_dispatch"; "completed"; "success"; 11)],
+      fail: [run(10; 1; "push"; "completed"; "success"; 10), run(11; 1; "push"; "completed"; "failure"; 11)],
+      pending: [run(10; 1; "push"; "in_progress"; null; 10)], none: [], empty: []}[$ci]
+      + if $ci == "empty" then [] else [run(20; 2; "issues"; "completed"; "failure"; 20)] end)}' > "$W/runs-$4@main.json"
+}
+referenced_by_issue() {
+  jq '.data.repository.issue.timelineItems.nodes += [{isCrossRepository: false, source: {}}]' "$W/references-10.json" > "$W/new" \
+    && mv "$W/new" "$W/references-10.json"
+}
 # `review <pr> <commit> <verdict>` adds QA's review of a commit to a PR, by the repository's owner.
 review() {
   [ -f "$W/reviews-$1.json" ] || echo '[]' > "$W/reviews-$1.json"
@@ -279,8 +321,8 @@ EOF
 check "nothing started, in a project: the table as expected, exit 0" bash -c '[ "$1" -eq 0 ]' _ "$code"
 check "the table is the one expected" same "$lab/expected"
 check "gh reads no input of the caller's" bash -c '[ -s "$1" ] && ! grep -q "| input: ." "$1"' _ "$CALLS"
-check "and a project's repository reads no SQUAD.md, tag, Release or timeline" \
-  bash -c '! grep -q "SQUAD.md\|matching-refs\|releases\|/comments" "$1"' _ "$CALLS"
+check "and a project's repository reads no SQUAD.md, tag, Release, timeline or main's CI" \
+  bash -c '! grep -q "SQUAD.md\|matching-refs\|releases\|/comments\|CROSS_REFERENCED_EVENT" "$1"' _ "$CALLS"
 
 # 3. Half done, in a repository that tracks SQUAD.md: closed issues, with and without the PR that
 #    closed them; PRs under review, with a verdict on an older commit, with changes requested,
@@ -340,11 +382,13 @@ check "with a jq that ends its lines with CRLF: exit 0, and the same table" \
   bash -c '[ "$1" -eq 0 ] && diff "$2" <(printf "%s\n" "$3") >&2' _ "$code" "$lab/expected" "$out"
 
 # 4. The release's own steps, step by step, upstream: every issue closed, the version PR not yet
-#    merged, then merged, then the plan's step asked of the CEO, ticked, then the tag, the Release,
-#    the timeline's post on the plan issue (agent-squad #584) and the install.
+#    merged, then merged, then the plan's step asked of the CEO, ticked, then the tag once main's
+#    CI on the version PR's merge has passed (agent-squad #604), the Release, the timeline's post
+#    on the plan issue (agent-squad #584) and the install.
 world && upstream 54
 issue 1 closed "Done" "👨🏼‍💻 owner:dev" && set_issue 1 '.closer = 11'
 plan_issue 10
+referenced 20 "**👷🏼‍♂️[CTO]:** v55, part of #10." "" 2020202aaaa pass
 # `steps` prints the rows of the last run that are no issue's: the release's and the plan's steps.
 steps() { grep -E '^\| [0-9]+ \| [^#]' <<<"$out"; }
 expect_steps() {
@@ -355,6 +399,7 @@ expect_steps "every issue closed, the version PR not merged: the CTO opens it, a
 "| 2 | Version PR | CTO | ⚪ not started | CTO: open it |
 | 3 | read the README | CEO | ⚪ waits for the version PR | — |
 | 4 | Tag, Release, install here | CTO | ⚪ waits for the version PR | — |"
+check "and main's CI is not read before the version PR is merged" bash -c '! grep -q CROSS_REFERENCED_EVENT "$1"' _ "$CALLS"
 upstream 55
 expect_steps "the version PR merged: the CTO asks the CEO, and the tag waits for the step" \
 "| 2 | Version PR | CTO | ✅ done | — |
@@ -366,27 +411,28 @@ expect_steps "the plan issue labelled needs-ceo: the step waits for the CEO" \
 | 3 | read the README | CEO | ⏳ waits for the CEO | CEO: read the README |
 | 4 | Tag, Release, install here | CTO | ⚪ waits for step 3 | — |"
 set_issue 10 '.labels = [] | .body |= sub("- \\[ \\] CEO:"; "- [x] CEO:")'
-expect_steps "the step ticked: done, and the CTO tags the release" \
+expect_steps "the step ticked: done, and with main's CI passed on the version PR's merge, the CTO tags the release" \
 "| 2 | Version PR | CTO | ✅ done | — |
 | 3 | read the README | CEO | ✅ done | — |
-| 4 | Tag, Release, install here | CTO | ⚪ not tagged yet | CTO: tag it |"
+| 4 | Tag, Release, install here | CTO | ⚪ not tagged yet, main's CI ✅ on \`2020202\` | CTO: tag it |"
 echo '[{"ref": "refs/tags/v550"}]' > "$W/refs.json"
 expect_steps "a tag whose name only starts the same is not the release's" \
 "| 2 | Version PR | CTO | ✅ done | — |
 | 3 | read the README | CEO | ✅ done | — |
-| 4 | Tag, Release, install here | CTO | ⚪ not tagged yet | CTO: tag it |"
+| 4 | Tag, Release, install here | CTO | ⚪ not tagged yet, main's CI ✅ on \`2020202\` | CTO: tag it |"
 check "and the plan issue's comments are not read before the tag" bash -c '! grep -q "/comments" "$1"' _ "$CALLS"
 echo '[{"ref": "refs/tags/v55"}, {"ref": "refs/tags/v550"}]' > "$W/refs.json"
 expect_steps "tagged: the CTO publishes the Release" \
 "| 2 | Version PR | CTO | ✅ done | — |
 | 3 | read the README | CEO | ✅ done | — |
-| 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ⚪, timeline ⚪, install ⚪ | CTO: publish the Release |"
+| 4 | Tag, Release, install here | CTO | ⏳ tag ✅, CI ✅, Release ⚪, timeline ⚪, install ⚪ | CTO: publish the Release |"
 echo '[{"tag_name": "v54"}, {"tag_name": "v55"}]' > "$W/releases.json"
 printf '2026-10-13 18:00 v54 -> v55\n2026-10-13 18:05 v55 -> v54\n' > "$project/.agent-squad/install.log"
 expect_steps "published, and installed here earlier but not last: the CTO posts the timeline" \
 "| 2 | Version PR | CTO | ✅ done | — |
 | 3 | read the README | CEO | ✅ done | — |
 | 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ✅, timeline ⚪, install ⚪ | CTO: post the timeline |"
+check "and main's CI is not read once the Release is published" bash -c '! grep -q CROSS_REFERENCED_EVENT "$1"' _ "$CALLS"
 #    The timeline's post is a comment of the squad's accounts with the marker on a line of its own:
 #    an outside account's, or one that only quotes the marker, is none; of two posts, the latest
 #    counts, its lines ending with CRLF or not.
@@ -422,7 +468,7 @@ echo '[{"tag_name": "v54"}]' > "$W/releases.json"
 expect_steps "and with its Release not published, the install is still done, by v56" \
 "| 2 | Version PR | CTO | ✅ done | — |
 | 3 | read the README | CEO | ✅ done | — |
-| 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ⚪, timeline [✅](https://github.com/o/r/issues/10#issuecomment-4), install ✅ by v56 | CTO: publish the Release |"
+| 4 | Tag, Release, install here | CTO | ⏳ tag ✅, CI ✅, Release ⚪, timeline [✅](https://github.com/o/r/issues/10#issuecomment-4), install ✅ by v56 | CTO: publish the Release |"
 echo '[{"tag_name": "v54"}, {"tag_name": "v55"}]' > "$W/releases.json" && echo '[]' > "$W/comments.json"
 expect_steps "and with no timeline posted, the row waits for it, installed or not" \
 "| 2 | Version PR | CTO | ✅ done | — |
@@ -442,17 +488,18 @@ plan_issue 10
 # `plan_body <text before the markers>` writes the plan issue's description, the table after it.
 plan_body() { set_issue 10 '.body = $body' --arg body "$1"$'\n\n<!-- squad-plan:start -->\nnothing yet\n<!-- squad-plan:end -->'; }
 plan_body 'The plan of v55.'
+referenced 20 "**👷🏼‍♂️[CTO]:** Part of #10." "" 2020202aaaa pass
 expect_steps "no step, the version PR not merged: the tag waits for it" \
 "| 2 | Version PR | CTO | ⚪ not started | CTO: open it |
 | 3 | Tag, Release, install here | CTO | ⚪ waits for the version PR | — |"
 upstream 55
 expect_steps "no step, the version PR merged: the CTO tags it" \
 "| 2 | Version PR | CTO | ✅ done | — |
-| 3 | Tag, Release, install here | CTO | ⚪ not tagged yet | CTO: tag it |"
+| 3 | Tag, Release, install here | CTO | ⚪ not tagged yet, main's CI ✅ on \`2020202\` | CTO: tag it |"
 plan_body $'No README read: it only fixes things\nREADME read by: QA, as the CEO asked'
 expect_steps "\"No README read:\" and \"README read by:\" are plain text: no row, and the tag waits for nothing" \
 "| 2 | Version PR | CTO | ✅ done | — |
-| 3 | Tag, Release, install here | CTO | ⚪ not tagged yet | CTO: tag it |"
+| 3 | Tag, Release, install here | CTO | ⚪ not tagged yet, main's CI ✅ on \`2020202\` | CTO: tag it |"
 
 # 4c. The plan's steps (agent-squad #560): each checklist line outside the markers, the code and the
 #     comments, that starts with a role and names what it does, before the markers or after them,
@@ -467,6 +514,7 @@ expect_steps "\"No README read:\" and \"README read by:\" are plain text: no row
 world && upstream 54
 issue 1 closed "Done" "👨🏼‍💻 owner:dev" && set_issue 1 '.closer = 11'
 plan_issue 10
+referenced 20 "**👷🏼‍♂️[CTO]:** Part of #10." "" 2020202aaaa pass
 set_issue 10 '.body = $body' --arg body 'The plan of v55.
 - [ ] CEO: read the README
 - [x] QA: try the install | twice
@@ -530,7 +578,57 @@ expect_steps "every step ticked: the CTO tags the release" \
 | 5 | announce it | CTO | ✅ done | — |
 | 6 | update the board | DEV | ✅ done | — |
 | 7 | indented, after the markers | QA | ✅ done | — |
-| 8 | Tag, Release, install here | CTO | ⚪ not tagged yet | CTO: tag it |"
+| 8 | Tag, Release, install here | CTO | ⚪ not tagged yet, main's CI ✅ on \`2020202\` | CTO: tag it |"
+
+# 4d. main's CI on the version PR's merge, the commit the tag names (agent-squad #604): the version
+#     PR is the merged PR of this repository, among those that reference the plan issue, that
+#     names it and closes no issue, as an open one is, or closes none on purpose though GitHub
+#     links it to one; the highest-numbered of several. A PR that closes an issue, one not merged,
+#     one of another repository, one that names another issue and an issue's reference are none,
+#     each numbered above it. While its CI has not passed, the tag is not offered, nor is the
+#     Release once tagged.
+world && upstream 55
+issue 1 closed "Done" "👨🏼‍💻 owner:dev" && set_issue 1 '.closer = 11'
+plan_issue 10
+plan_body 'The plan of v55.'
+# `tag_row <description> <state> <next>` runs the script and checks the tag's row.
+tag_row() {
+  run
+  check "$1" bash -c '[ "$1" = "$2" ]' _ "$(grep -F '| Tag, Release, install here |' <<<"$out")" \
+    "| 3 | Tag, Release, install here | CTO | $2 | $3 |"
+}
+tag_row "no PR references the plan issue: main's CI is not known, and the CTO checks it" \
+  "⚠️ not tagged yet, main's CI ⚪, no merged version PR" "CTO: check main's CI"
+referenced 51 "**👨🏼‍💻[DEV]:** Closes #1. Part of #10." 1 5151515aaaa pass
+referenced 57 "**👷🏼‍♂️[CTO]:** Part of #100." "" 5757575aaaa pass
+referenced 58 "**👷🏼‍♂️[CTO]:** Part of #10." "" "" pass
+referenced 59 "**👷🏼‍♂️[CTO]:** Part of #10." "" 5959595aaaa pass cross
+referenced_by_issue
+tag_row "references that are no merged version PR of this repository: still not known" \
+  "⚠️ not tagged yet, main's CI ⚪, no merged version PR" "CTO: check main's CI"
+check "and the references read are the plan issue's" \
+  bash -c 'tr "\n" " " < "$1" | grep -q "number=10 -f query=[^|]*CROSS_REFERENCED_EVENT"' _ "$CALLS"
+referenced 52 "**👷🏼‍♂️[CTO]:** Part of #10." "" 5252525aaaa pending
+tag_row "the version PR merged, main's CI running on its merge: the tag waits for it" \
+  "⏳ not tagged yet, main's CI ⏳ on \`5252525\`" "—"
+referenced 53 "**👷🏼‍♂️[CTO]:** v55, part of #10. The issues are closed: #1." 1 5353535aaaa fail
+tag_row "a second version PR, which GitHub links to #1, main's CI failed on its merge: the CTO makes it pass" \
+  "⚠️ not tagged yet, main's CI ❌ on \`5353535\`" "CTO: make main's CI pass"
+for ci in none empty; do
+  referenced 53 "**👷🏼‍♂️[CTO]:** v55, part of #10." "" 5353535aaaa "$ci"
+  tag_row "no run of main's CI on its merge ($ci): the CTO checks main's CI" \
+    "⚠️ not tagged yet, main's CI ⚪ on \`5353535\`" "CTO: check main's CI"
+done
+referenced 53 "**👷🏼‍♂️[CTO]:** v55, part of #10." "" 5353535aaaa pass
+tag_row "main's CI passed on its merge: the CTO tags it" "⚪ not tagged yet, main's CI ✅ on \`5353535\`" "CTO: tag it"
+check "the CI read is of the version PR's merge, on the branch it merged into" \
+  bash -c 'grep -q "^api --paginate --slurp repos/o/r/actions/runs?head_sha=5353535aaaa&branch=main&per_page=100 " "$1"' _ "$CALLS"
+echo '[{"ref": "refs/tags/v55"}]' > "$W/refs.json"
+for ci in pending:⏳:— fail:❌:"CTO: make main's CI pass" none:⚪:"CTO: check main's CI" pass:✅:"CTO: publish the Release"; do
+  referenced 53 "**👷🏼‍♂️[CTO]:** v55, part of #10." "" 5353535aaaa "${ci%%:*}"
+  ci="${ci#*:}"
+  tag_row "tagged, main's CI ${ci%%:*}: ${ci#*:}" "⏳ tag ✅, CI ${ci%%:*}, Release ⚪, timeline ⚪, install ⚪" "${ci#*:}"
+done
 
 # 5. The release's version PR (agent-squad #384), upstream: the open PR whose description names the
 #    plan issue ("Part of #10") and that closes no issue. None of these is it, each numbered above
@@ -718,6 +816,7 @@ check "each written with its own" \
 # 9. GitHub that cannot be read or written: exit 1, with gh's message and what failed.
 world && upstream 55 && issue 1 open "First" && pr 12 1 aaaaaaa1111 pass
 plan_issue 10
+referenced 20 "**👷🏼‍♂️[CTO]:** Part of #10." "" 2020202aaaa pass
 while IFS='|' read -r failing message; do
   STUB_FAIL="$failing" run --update
   check "$failing failing: exit 1, $message" \
@@ -733,8 +832,26 @@ repos/o/r/contents --jq|cannot read the repository's files, as gh says above
 contents/SQUAD.md|cannot read SQUAD.md, as gh says above
 matching-refs|cannot read the tags, as gh says above
 releases|cannot read the Releases, as gh says above
+CROSS_REFERENCED_EVENT|cannot read the PRs that reference the plan issue, as gh says above
+actions/runs|cannot read the CI on the version PR's merge, as gh says above
 issue edit|cannot write the plan issue #10, as gh says above
 CASES
+#    The PRs that reference the plan issue, the CI on the version PR's merge, or the Releases,
+#    garbled: the run stops too (agent-squad #604).
+cp "$W/references-10.json" "$W/references.kept" && echo '<html>' > "$W/references-10.json"
+run --update
+check "the PRs that reference the plan issue garbled: exit 1, cannot read the PRs that reference the plan issue" \
+  bash -c '[ "$1" -eq 1 ] && [ "$(tail -1 <<<"$2")" = "plan: cannot read the PRs that reference the plan issue" ]' _ "$code" "$out"
+mv "$W/references.kept" "$W/references-10.json" && echo '<html>' > "$W/runs-2020202aaaa@main.json"
+run --update
+check "the CI on the version PR's merge garbled: exit 1, cannot read the CI on the version PR's merge" \
+  bash -c '[ "$1" -eq 1 ] && [ "$(tail -1 <<<"$2")" = "plan: cannot read the CI on the version PR'"'"'s merge" ]' _ "$code" "$out"
+rm "$W/references-10.json" "$W/runs-2020202aaaa@main.json"
+echo '<html>' > "$W/releases.json"
+run --update
+check "the Releases garbled: exit 1, cannot read the Releases" \
+  bash -c '[ "$1" -eq 1 ] && [ "$(tail -1 <<<"$2")" = "plan: cannot read the Releases" ]' _ "$code" "$out"
+echo '[]' > "$W/releases.json"
 #    Once the release is tagged, the plan issue's comments are read for the timeline's post: a read
 #    that fails, or a garbled answer, stops the run too (agent-squad #584).
 echo '[{"ref": "refs/tags/v55"}]' > "$W/refs.json"

@@ -2,7 +2,8 @@
 # Check scripts/release.sh (agent-squad #295) in a scratch repository with an origin of its own, and
 # a gh that records what it is asked and answers from fixtures; nothing reaches GitHub. A tag that
 # is not annotated, not on origin, or not the same object there, one that already has a Release,
-# and one whose CHANGELOG has no entry are refused, and nothing is created. A dry run builds the
+# one whose commit main's CI has not passed (agent-squad #604), and one whose CHANGELOG has no entry
+# are refused, and nothing is created, by a dry run either. A dry run builds the
 # package, its checksum and the notes, and creates nothing. A run creates the Release with them, and
 # leaves nothing behind. --downloads prints each Release's downloads of its package.
 # shellcheck disable=SC2016 # the checks' bash -c bodies take their values as arguments, unexpanded
@@ -39,6 +40,11 @@ sha_of() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum 
 # releases.json, and fails when GH_API_FAILS is set. `api repos/gzurl/agent-squad/releases/tags/<tag>
 # --jq <filter>` runs it on a Release whose assets are created/'s files, each with its digest, the
 # SHA-256 GitHub computes (agent-squad #330): none when GH_DIGEST is none, a wrong one when it is wrong.
+# `api --paginate --slurp repos/gzurl/agent-squad/actions/runs?…` writes the address it is asked
+# to ci.url, and answers with the GitHub Actions runs that GH_CI picks (agent-squad #604), in two
+# pages: passed (the default), running, failed, none (no run of main's CI) or empty (no run at
+# all); with GH_CI=fails gh fails, and with GH_CI=garbled it answers what is no JSON. Every set but
+# empty also holds runs that are not main's CI: an issue's triage and a pull request's, both failed.
 mkdir -p "$lab/bin" "$lab/created" "$lab/tmp"
 cat > "$lab/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -63,6 +69,28 @@ case "${1:-} ${2:-}" in
       printf '{"name": "%s", "digest": %s}\n' "${file##*/}" "$digest"
     done | jq -s '{assets: .}' | jq -r "$4" ;;
   "api --paginate")
+    if [ "${3:-}" = --slurp ]; then
+      [[ "${4:-}" == repos/gzurl/agent-squad/actions/runs\?* ]] || exit 1
+      echo "$4" > "$lab/ci.url"
+      case "${GH_CI:-passed}" in fails) exit 1 ;; garbled) echo '<html>'; exit 0 ;; esac
+      # A run of a workflow, its id the end of its address: CI is workflow 1, Docs 3, Triage 2.
+      jq -n --arg ci "${GH_CI:-passed}" '
+        def run($id; $workflow; $event; $status; $conclusion; $number): {workflow_id: $workflow, name: {"1": "CI", "2": "Triage", "3": "Docs"}["\($workflow)"],
+          event: $event, status: $status, conclusion: $conclusion, run_number: $number,
+          html_url: "https://github.com/gzurl/agent-squad/actions/runs/\($id)"};
+        [run(250; 2; "issues"; "completed"; "failure"; 50), run(251; 2; "pull_request_target"; "completed"; "failure"; 51),
+         run(130; 1; "pull_request"; "completed"; "failure"; 30)] as $others
+        | {passed: [run(110; 1; "push"; "completed"; "failure"; 10), run(111; 1; "workflow_dispatch"; "completed"; "success"; 11),
+                    run(304; 3; "push"; "completed"; "skipped"; 4)],
+           running: [run(110; 1; "push"; "completed"; "success"; 10), run(111; 1; "workflow_dispatch"; "in_progress"; null; 11),
+                     run(304; 3; "push"; "queued"; null; 4)],
+           failed: [run(111; 1; "workflow_dispatch"; "completed"; "success"; 11), run(112; 1; "push"; "completed"; "failure"; 12),
+                    run(305; 3; "push"; "in_progress"; null; 5)],
+           none: [], empty: []}[$ci] as $main
+        | (if $ci == "empty" then [] else $main + $others end) as $runs
+        | [{workflow_runs: $runs[:2]}, {workflow_runs: $runs[2:]}]'
+      exit 0
+    fi
     [ -z "${GH_API_FAILS:-}" ] && [ "${3:-}" = repos/gzurl/agent-squad/releases ] && [ "${4:-}" = --jq ] || exit 1
     jq -r "$5" "$lab/releases.json" ;;
   *) exit 1 ;;
@@ -117,9 +145,10 @@ for args in "" "v" "49" "--dry-run" "--dry-run v2 v3" "--downloads v2" "v2 --dry
 done
 
 # 2. What is refused: exit 1, saying why, and no Release created.
-# `refused <case> <message> <tag>` runs release.sh on the tag and passes when it exits 1 saying so.
+# `refused <case> <message> <argument...>` runs release.sh with the arguments, a tag and perhaps
+# --dry-run before it, and passes when it exits 1 saying so.
 refused() {
-  run "$3"
+  run "${@:3}"
   if [ "$code" -eq 1 ] && [ "$out" = "release: $2" ] && [ ! -e "$lab/create.args" ]; then
     pass "$1: exit 1, saying so, nothing created"
   else
@@ -132,6 +161,29 @@ refused "a tag origin does not have" "origin does not have v3 as this checkout h
 refused "a tag origin has as another object" "origin does not have v4 as this checkout has it; push the tag first" v4
 refused "a tag whose CHANGELOG has no entry for it" "CHANGELOG.md at v5 has no entry for v5" v5
 GH_RELEASED=v2 refused "a tag that already has a Release" "v2 already has a Release" v2
+#    main's CI on the tag's commit (agent-squad #604): running, failed, or not run there, the
+#    Release waits, and a dry run says the same and builds nothing. Each workflow's latest run
+#    decides, a run started by hand as one a push started; a failed run is named before a running
+#    one; and a run of another event is not main's CI.
+commit="$(git -C "$repo" rev-parse 'v2^{commit}')"
+runs=https://github.com/gzurl/agent-squad/actions/runs
+for dry in "" --dry-run; do
+  GH_CI=running refused "main's CI still running${dry:+, $dry}" \
+    "main's CI on v2's commit, ${commit:0:7}, is still running ($runs/111, $runs/304); publish v2 once it has passed" $dry v2
+  GH_CI=failed refused "main's CI failed${dry:+, $dry}" \
+    "main's CI on v2's commit, ${commit:0:7}, failed ($runs/112); publish v2 once it passes" $dry v2
+  for kind in none empty; do
+    GH_CI="$kind" refused "no run of main's CI on the commit ($kind)${dry:+, $dry}" \
+      "main's CI has not run on v2's commit, ${commit:0:7}; publish v2 once it has run there and passed" $dry v2
+  done
+  GH_CI=fails refused "main's CI that gh cannot read${dry:+, $dry}" "gh cannot read main's CI on v2's commit, ${commit:0:7}" $dry v2
+  GH_CI=garbled refused "an answer on main's CI that is no JSON${dry:+, $dry}" \
+    "gh's answer on main's CI on v2's commit, ${commit:0:7}, cannot be read" $dry v2
+done
+check "and builds nothing" [ -z "$(ls -A "$lab/tmp")" ]
+check "the CI read is main's on the tag's commit, not on the tag's own object" \
+  bash -c '[ "$(cat "$1")" = "repos/gzurl/agent-squad/actions/runs?head_sha=$2&branch=main&per_page=100" ] && [ "$2" != "$(git -C "$3" rev-parse v2)" ]' \
+  _ "$lab/ci.url" "$commit" "$repo"
 out="$(cd "$lab" && "$release" v2 2>&1)"
 code=$?
 check "outside a checkout it exits 1, saying so" \

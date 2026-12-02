@@ -7,15 +7,17 @@
 # which downloads it alone, counts once (agent-squad #330): GitHub computes its SHA-256 and keeps
 # it as the asset's digest, which the installer checks before it extracts anything, and which this
 # script checks against its own once the asset is up. The Release's title is the tag's message, and
-# its notes are the version's CHANGELOG entry, read from the tag.
+# its notes are the version's CHANGELOG entry, read from the tag. A release is published only once
+# main's CI on the commit its tag names has passed (agent-squad #604).
 #
 # Usage: release.sh [--dry-run] vN    publish vN's Release
 #        release.sh --downloads         print each Release's downloads of its package
 # --dry-run builds the package and the notes in a directory it names, says what it would create,
 # and creates nothing.
-# Exit: 0 done; 1 refused, saying why (the tag is not on origin, or already has a Release, or its
-# CHANGELOG has no entry for it), gh failed, or GitHub's digest of the package is not its SHA-256;
-# 2 bad usage.
+# Exit: 0 done; 1 refused, saying why (the tag is not on origin, or already has a Release, or main's
+# CI on its commit is running, has failed or has not run, or its CHANGELOG has no entry for it), gh
+# failed, or GitHub's digest of the package is not its SHA-256; 2 bad usage. --dry-run refuses as a
+# run does.
 set -u
 repo="gzurl/agent-squad"
 usage="usage: release.sh [--dry-run] vN | release.sh --downloads"
@@ -55,7 +57,24 @@ if gh release view "$tag" --repo "$repo" >/dev/null 2>&1 </dev/null; then
   refuse "$tag already has a Release"
 fi
 
-# 2. The notes: the version's CHANGELOG entry, from its heading to the next one, as the tag has it.
+# 2. main's CI on the tag's commit (agent-squad #604): GitHub Actions' runs of the commit on main,
+#    those a push started and those started by hand, judged by branch_ci from squad-steps.jq, which
+#    the plan's tag row shares. A tag on a commit main does not hold finds none.
+commit="$(git -C "$root" rev-parse "$tag^{commit}")"
+short="${commit:0:7}"
+runs="$(gh api --paginate --slurp "repos/$repo/actions/runs?head_sha=$commit&branch=main&per_page=100" </dev/null)" \
+  || refuse "gh cannot read main's CI on $tag's commit, $short"
+ci="$(jq -r -L "$(dirname "$0")" 'include "squad-steps";
+  [.[].workflow_runs[]] | branch_ci | .state + (if .runs == [] then "" else " (\(.runs | join(", ")))" end)' <<<"$runs" 2>/dev/null)" \
+  || refuse "gh's answer on main's CI on $tag's commit, $short, cannot be read"
+case "$ci" in
+  passed) ;;
+  none) refuse "main's CI has not run on $tag's commit, $short; publish $tag once it has run there and passed" ;;
+  running*) refuse "main's CI on $tag's commit, $short, is still running ${ci#running }; publish $tag once it has passed" ;;
+  *) refuse "main's CI on $tag's commit, $short, failed ${ci#failed }; publish $tag once it passes" ;;
+esac
+
+# 3. The notes: the version's CHANGELOG entry, from its heading to the next one, as the tag has it.
 notes="$(git -C "$root" show "$tag:CHANGELOG.md" 2>/dev/null | awk -v head="## $tag " '
   index($0, head) == 1 { on = 1; next }
   on && /^## v[0-9]/ { exit }
@@ -63,7 +82,7 @@ notes="$(git -C "$root" show "$tag:CHANGELOG.md" 2>/dev/null | awk -v head="## $
 [ -n "${notes//[[:space:]]/}" ] || refuse "CHANGELOG.md at $tag has no entry for $tag"
 title="$(git -C "$root" tag -l --format='%(contents:subject)' "$tag")"
 
-# 3. The package and the notes, built in a directory of their own.
+# 4. The package and the notes, built in a directory of their own.
 asset="agent-squad-$tag.tar.gz"
 work="${TMPDIR:-/tmp}"
 work="$(mktemp -d "${work%/}/agent-squad-release.XXXXXX")" || refuse "cannot create a temporary directory"
@@ -75,7 +94,7 @@ set +o pipefail
 sum="$(sha256_of "$work/$asset")"
 printf '%s\n' "$notes" | sed -e '/./,$!d' > "$work/notes.md"
 
-# 4. The Release, or what it would be.
+# 5. The Release, or what it would be.
 if $dry_run; then
   echo "release: would create the Release $tag of $repo, titled \"$title\", with:"
   echo "  $asset, SHA-256 $sum, which GitHub's digest of it must then equal"
