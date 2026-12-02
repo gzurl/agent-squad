@@ -129,6 +129,16 @@ describe("the session's name, from its transcript (agent-squad #595)", () => {
     expect(w.store.get('proj/DEV')).toMatchObject({ state: 'working' })
   })
 
+  test('a transcript written only during the first turn names the session when that turn ends', async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
+    await says($, 'go')
+    await turnStart($)
+    w.transcript = named('DEV:proj')
+    await turnEnd($)
+    expect(w.store.get('proj/DEV')).toMatchObject({ name: 'DEV:proj', state: 'idle' })
+  })
+
   test('a name past the last megabyte read is not found; one in an earlier chunk, or across two chunks, is', async ($, on) => {
     const w = world(on)
     const filler = (bytes: number) => `{"type":"user","message":{"content":"${'x'.repeat(bytes - 50)}"}}\n`.padEnd(bytes, ' ')

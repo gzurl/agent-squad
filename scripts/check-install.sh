@@ -249,13 +249,13 @@ exit 1
 GH
 chmod +x "$lab/bin/gh"
 # Claude Code, as far as the installer is concerned: `claude --version` answers CLAUDE_STUB_VERSION,
-# 2.1.289 when it is unset, and nothing when it is "none"; every call is recorded in
+# 2.1.333 when it is unset, and nothing when it is "none"; every call is recorded in
 # claude-calls.txt.
 cat > "$lab/bin/claude" <<'CLAUDE'
 #!/usr/bin/env bash
 echo "$*" >> "$(dirname "$0")/../claude-calls.txt"
 [ "${CLAUDE_STUB_VERSION:-}" != none ] || exit 1
-echo "${CLAUDE_STUB_VERSION:-2.1.289} (Claude Code)"
+echo "${CLAUDE_STUB_VERSION:-2.1.333} (Claude Code)"
 CLAUDE
 chmod +x "$lab/bin/claude"
 export PATH="$lab/bin:$PATH"
@@ -1865,7 +1865,7 @@ cases_mods() {
   out="$(HOME="$lab/home" "$install" "$target" "$tag_a" 2>&1)"
   code=$?
   name_a="$(jq -r '.extraKnownMarketplaces // {} | keys[0] // ""' "$tsettings")"
-  check "an install with Claude Code 2.1.289 exits 0" [ "$code" -eq 0 ]
+  check "an install with Claude Code 2.1.333 exits 0" [ "$code" -eq 0 ]
   check "and names the project's marketplace after the project and a hash of its path, not the release" \
     bash -c '[[ "$1" =~ ^agent-squad-mods-[0-9a-f]{6}$ ]]' _ "$name_a"
   check "declares it at .agent-squad/ and enables the default plugin under it, and nothing else of the squad's" \
@@ -1941,13 +1941,14 @@ cases_mods() {
   "$tsquad/playbook/scripts/squad-install.sh" --source "$lab/vb" "$target" "$tag_b" >/dev/null 2>&1
   check "and an install writes it again" present "$tsquad" .claude-plugin/marketplace.json
 
-  #     A Claude Code without mods, or none: no mod, nothing of the squad's left in the settings,
-  #     the install still a success, and --check content with it.
-  for stub in 2.1.200 none; do
+  #     A Claude Code without mods, one whose mods lack the board's events (agent-squad #595), or
+  #     none: no mod, nothing of the squad's left in the settings, the install still a success, and
+  #     --check content with it.
+  for stub in 2.1.200 2.1.332 none; do
     if [ "$stub" = none ]; then
       reason="Claude Code (claude) is not installed, or its version cannot be read"
     else
-      reason="Claude Code 2.1.200 has no mods, which need 2.1.287 or later"
+      reason="Claude Code $stub is older than 2.1.333, which the squad's mods need"
     fi
     out="$(CLAUDE_STUB_VERSION="$stub" "$tsquad/playbook/scripts/squad-install.sh" --source "$lab/vb" "$target" "$tag_b" 2>&1)"
     code=$?

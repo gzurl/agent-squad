@@ -379,7 +379,7 @@ The states:
 The CTO's context shows once it reaches 90% of its window, as `(ctx: 96%)` right after its role.
 
 The board is a Claude Code mod, which the installer enables for this project alone. It needs Claude
-Code 2.1.287 or later; with an older one, the squad works without it. It hears only the mod API's
+Code 2.1.333 or later; with an older one, the squad works without it. It hears only the mod API's
 own events, none of Claude Code's classic hook events, which Claude Code's security default skips
 for the mods a person installs under the managed settings of a Team or Enterprise plan: so the
 board runs there too. It reads each session's name from the end of that session's transcript, on
@@ -406,7 +406,7 @@ the `claude plugin disable` line the installer printed, in the main checkout; th
 
 ## 📋 Requirements
 
-- **Claude Code**, with the three sessions on the same machine; 2.1.287 or later for the
+- **Claude Code**, with the three sessions on the same machine; 2.1.333 or later for the
   [squad board](#the-squad-board), which an older one goes without.
 - **A GitHub repository** for your project.
 - **The GitHub CLI, `gh`**, logged in with the `repo` and `workflow` scopes.
