@@ -57,8 +57,8 @@ check "it exits 0, a line per role in the order CTO, DEV, QA, then the roles to 
   bash -c '[ "$1" -eq 0 ] && [ "$(grep -c "^sessions: " <<<"$2")" -eq 4 ] && [ "$(sed -n "1s/^sessions: \([A-Z]*\) .*/\1/p;2s/^sessions: \([A-Z]*\) .*/\1/p;3s/^sessions: \([A-Z]*\) .*/\1/p" <<<"$2" | tr "\n" " ")" = "CTO DEV QA " ]' \
   _ "$code" "$out"
 check "a session on the installed release says so" has "sessions: CTO  CTO:proj runs v10, the installed release"
-check "one on an older release, compared as numbers, is to restart" has "sessions: DEV  DEV:proj runs v9, older than the installed v10: /restart it"
-check "one on a newer release, as after a downgrade, is to restart too" has "sessions: QA  QA:proj runs v100, newer than the installed v10: /restart it"
+check "one on an older release, compared as numbers, is to restart" has "sessions: DEV  DEV:proj runs v9, older than the installed v10: restart it"
+check "one on a newer release, as after a downgrade, is to restart too" has "sessions: QA  QA:proj runs v100, newer than the installed v10: restart it"
 check "and the roles to restart are named" has "sessions: to restart: DEV QA"
 check "and none is to restart if open" bash -c '! grep -q "if open" <<<"$1"' _ "$out"
 
@@ -73,9 +73,9 @@ check "with every session on the installed release, it says so, and names none" 
 record DEV v9 600 && record QA v10 600 && record CTO v11 600
 run
 check "an older record three minutes old or more is to restart if the session is open, with its age" \
-  has "sessions: DEV  DEV:proj ran v9 until 10 min ago, older than the installed v10: /restart it if it is open"
+  has "sessions: DEV  DEV:proj ran v9 until 10 min ago, older than the installed v10: restart it if it is open"
 check "and so is a newer one" \
-  has "sessions: CTO  CTO:proj ran v11 until 10 min ago, newer than the installed v10: /restart it if it is open"
+  has "sessions: CTO  CTO:proj ran v11 until 10 min ago, newer than the installed v10: restart it if it is open"
 check "one on the installed release needs nothing" has "sessions: QA  QA:proj ran v10 until 10 min ago, the installed release"
 check "and the roles to restart if open are named, and none to restart for sure" \
   bash -c 'grep -qxF "sessions: to restart if open: CTO DEV" <<<"$1" && ! grep -q "^sessions: to restart: " <<<"$1"' _ "$out"
@@ -87,13 +87,13 @@ rm -f "$records/DEV.json" && record QA vX 5
 run
 for role in DEV QA; do
   check "$role, with no record or one that is not that shape, is to restart if it is open" \
-    has "sessions: $role  no record: no session of this role runs a board that writes one; /restart it if it is open"
+    has "sessions: $role  no record: no session of this role runs a board that writes one; restart it if it is open"
 done
 check "and both are named so" has "sessions: to restart if open: DEV QA"
 for content in 'not json' '{"name": "QA:proj", "release": "v10"}' '{"name": 7, "release": "v10", "at": 1}' '{"name": "QA:proj", "release": 10, "at": 1}'; do
   printf '%s' "$content" > "$records/QA.json"
   run
-  check "a record holding '$content' is no record" has "sessions: QA  no record: no session of this role runs a board that writes one; /restart it if it is open"
+  check "a record holding '$content' is no record" has "sessions: QA  no record: no session of this role runs a board that writes one; restart it if it is open"
 done
 
 # 5. An installed release that cannot be read compares nothing: each record's release, and no

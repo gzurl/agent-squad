@@ -389,7 +389,8 @@ asks GitHub, however recent the last check: a new session, a resumed one, a `/re
 names the release they report. Otherwise they check once a day in a session that stays open,
 and when the CTO runs `/squad-resume` or `/squad-watch`, never twice within a day, nor more than
 once an hour while GitHub cannot be reached.
-After an upgrade, restart the three sessions, with `/restart` in each, to load the new board;
+After an upgrade, restart the three sessions to load the new board: with `/restart` in each where
+Claude Code offers it, or else with `/exit` and then `claude --resume` from the main checkout;
 until the CTO's session restarts, its line still shows the previous release. Until then, the band
 marks each session still on another board than the installed one, older, or newer after going back
 to an older release, with the release it loaded and the one installed,
@@ -430,7 +431,9 @@ a PR, and tells you. The agents then re-read the rules that changed, so
 the rules need nothing more from you; the CTO asks you to compact the sessions only after a release
 that rewrites much of the charter. The upgrade also moves the squad board to the new release, and
 keeps it off if you turned it off, and the CTO creates any label the release adds. Then the CTO asks
-you to restart the three sessions, with `/restart` in each, the CTO's last, which keeps each
+you to restart the three sessions, the CTO's last: with `/restart` in each where Claude Code offers
+it, which it shows to some accounts and not to others, or else with `/exit` in the session and then
+`claude --resume` from the main checkout, choosing the session by its name. Either way keeps each
 session's conversation and name: until a session restarts, it keeps the board it started with, and a
 hook the release adds waits for it too, so the CTO's line shows the previous release, with the new
 one's notice. A session that restarts waits for someone to write to it, so you then type
