@@ -342,7 +342,8 @@ it, or the role alone. Reading, commenting and other label edits change nothing.
 agent shows its role alone, with no colon; its session keeps the item, which shows again once it
 works. The board shows what each session does, not what GitHub says: it reads nothing from GitHub.
 Only the CTO's session draws the band; DEV's and QA's sessions publish their state for it and show
-nothing of it.
+nothing of it. A session you restart shows the band from its start; a new one, from its first
+prompt, since the board learns the session's name from what Claude Code writes then.
 
 ```
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────

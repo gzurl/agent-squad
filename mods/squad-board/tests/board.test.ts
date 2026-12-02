@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
-import { asks, finishes, says, shell, START, start, test, turnEnd, turnStart, world } from './world'
+import { asks, finishes, named, says, shell, START, start, test, turnEnd, turnStart, world } from './world'
 
 // The board in the CTO's session (agent-squad #205, #212, #217, #222, #235, #240, #244, #247): one
 // line above the prompt, between two blue rules: each agent of its own project in the order CTO,
@@ -95,6 +95,40 @@ describe('where the board is', () => {
     expect(drawn).toBe('drawn by the engine')
     expect(w.opened).toEqual([])
     expect(w.commands).toEqual([])
+  })
+
+  // The engine draws the band before the session starts, and again during its start, but not after
+  // it (agent-squad #607): a drawing made before the board knows its session is drawn again once it
+  // does, at a resumed session's start or at a new one's first turn, with nothing typed.
+  async function mounted($: Engine) {
+    return $.ui.mount({
+      plugin: 'squad-board', surface: 'terminal', component: 'AbovePrompt',
+      props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 120 } as any,
+    })
+  }
+  test('drawn before a resumed session starts, the band shows once it has, with no input', async ($, on) => {
+    const w = world(on, { 'proj/DEV': agent('DEV', 'proj', { state: 'working' }) })
+    const ui = await mounted($)
+    expect(await ui.find({ key: 'line' })).toBeUndefined()
+    w.transcript = named('CTO:proj')
+    await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
+    await w.clock.settle()
+    expect((await ui.find({ key: 'line' }))?.text)
+      .toBe(line(`${MARK.idle} ${SIGN.CTO}CTO │ ${MARK.working} ${SIGN.DEV}DEV │ ${MARK.unknown} ${SIGN.QA}QA`))
+  })
+
+  test("drawn before a new session's first turn, the band shows once it has started, with no input", async ($, on) => {
+    const w = world(on, { 'proj/DEV': agent('DEV', 'proj', { state: 'working' }) })
+    const ui = await mounted($)
+    await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
+    await w.clock.settle()
+    expect(await ui.find({ key: 'line' })).toBeUndefined()
+    w.transcript = named('CTO:proj')
+    await turnStart($)
+    await w.clock.settle()
+    // The keys as the board read them on learning its name, its own as it began the turn.
+    expect((await ui.find({ key: 'line' }))?.text)
+      .toBe(line(`${MARK.idle} ${SIGN.CTO}CTO │ ${MARK.working} ${SIGN.DEV}DEV │ ${MARK.unknown} ${SIGN.QA}QA`))
   })
 
   test('a survey that holds the band goes first', async ($, on) => {

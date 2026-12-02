@@ -962,11 +962,14 @@ export const register: Register = on => {
   // fast-forward on autopilot, the wordmark and the board's release, `-squad` and the release in
   // blue, and the notice of a newer release in the CTO's yellow (agent-squad #244). A narrow
   // terminal shortens the squad's part first, then cuts the agents at their end, the CTO's part
-  // whole first (layoutOf). A survey that holds the band goes first.
+  // whole first (layoutOf). A survey that holds the band goes first. The agents are read before
+  // anything else, in every session: the engine draws the band before the session starts and while
+  // it starts, not after, and a drawing that read them is drawn again once the CTO's session reads
+  // the keys, which it does as soon as it knows its name (agent-squad #607).
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const seen = await read($, agents)
     if (me?.role !== 'CTO' || e.props.hasSurvey) return next(e)
     const { Box, Text, Link } = $.ui.resolve(e)
-    const seen = await read($, agents)
     const parts = ROLES.map(role => partOf(role, seen.byRole[role], seen.now, seen.installed ?? null))
     const squadParts = squadPartsOf(release, seen.latest ?? null, isAutopilot)
     const { squad: chosen, count, hasEllipsis, space } = layoutOf(parts.map(part => widthOf(textOf(part))),
