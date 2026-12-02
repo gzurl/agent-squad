@@ -24,6 +24,21 @@ def stray_links: closes_on_purpose as $meant | [(.closingIssuesReferences // [])
 def version_pr_of($plan): (closes == [] or (closes_on_purpose == [] and stray_links != []))
   and any(.body // "" | scan("(?i)\\bpart of #([0-9]+)"); .[0] | tonumber == $plan);
 
+# A branch's CI on a commit (agent-squad #604), given GitHub Actions' runs of that commit on that
+# branch: those a push there started, and those started by hand (agent-squad #602), the latest run
+# of each workflow deciding, at its latest attempt. Runs of other events, such as an issue's triage,
+# which GitHub runs on the default branch's head, are not its CI. {state, runs}: "passed", "failed"
+# or "running" with the address of each run that is, or "none". squad-plan.sh shows it for the
+# version PR's merge, and release.sh waits for it.
+def branch_ci: map(select(.event == "push" or .event == "workflow_dispatch"))
+  | group_by(.workflow_id) | map(max_by(.run_number)) as $latest
+  | [$latest[] | select(.status == "completed" and (.conclusion | IN("success", "neutral", "skipped") | not))] as $failed
+  | [$latest[] | select(.status != "completed")] as $running
+  | if $latest == [] then {state: "none", runs: []}
+    elif $failed != [] then {state: "failed", runs: [$failed[].html_url]}
+    elif $running != [] then {state: "running", runs: [$running[].html_url]}
+    else {state: "passed", runs: []} end;
+
 # The role whose signature opens a text's first line (SQUAD.md §6), in bold or not, and whose first
 # line then matches the regular expression $rest; null when none does.
 def signed($rest): (split("\n") | first // "" | gsub("\\*\\*"; "")) as $line

@@ -147,6 +147,11 @@ case "$endpoint" in
   "repos/o/r/releases?per_page=100") json="$(cat "$W/releases.json")" ;;
   # The plan issue's comments, among them the timeline's post (agent-squad #584).
   "repos/o/r/issues/"*"/comments?per_page=100") json="$(cat "$W/comments.json")" ;;
+  # GitHub Actions' runs of a commit on a branch (agent-squad #604): $W/runs-<commit>@<branch>.json,
+  # which `referenced` writes, and none for another commit or branch.
+  "repos/o/r/actions/runs?head_sha="*"&branch="*"&per_page=100")
+    runs="${endpoint#repos/o/r/actions/runs?head_sha=}" runs="${runs%&per_page=100}"
+    json="$(cat "$W/runs-${runs/&branch=/@}.json" 2>/dev/null || echo '{"workflow_runs": []}')" ;;
   *) exit 1 ;;
 esac
 ! $slurp || json="[$json]"
@@ -229,21 +234,28 @@ open_pr() {
 # DEV that closes the issue.
 pr() { open_pr "$1" "**👨🏼‍💻[DEV]:** Closes #$2." "$2" "${@:3}"; }
 # `referenced <pr> <description> <issue GitHub links to it, or ""> <merge commit, "" while not
-# merged> <its CI: pass, fail, pending, none, or absent for no checks at all> [cross]` makes a PR,
-# of this repository or with cross of another, reference the plan issue #10 (agent-squad #604):
-# an event of its timeline, which replaces any earlier one of that PR. `referenced_by_issue` adds an
-# issue's reference.
+# merged> <its CI: pass, fail, pending, none or empty> [cross]` makes a PR into main, of this
+# repository or with cross of another, reference the plan issue #10 (agent-squad #604): an event of
+# its timeline, which replaces any earlier one of that PR, and GitHub Actions' runs of its merge on
+# main. The CI's latest run decides: passed, a run started by hand after a push's failed one;
+# failed, a push's after one that passed; pending, one in progress. With none, the only run is an
+# issue's triage, which failed and is no CI; with empty, there is no run at all.
+# `referenced_by_issue` adds an issue's reference.
 referenced() {
   local file="$W/references-10.json"
   [ -f "$file" ] || echo '{"data": {"repository": {"issue": {"timelineItems": {"nodes": []}}}}}' > "$file"
-  jq --argjson n "$1" --arg body "$2" --arg linked "$3" --arg merge "$4" --arg ci "$5" --arg cross "${6:-}" \
+  jq --argjson n "$1" --arg body "$2" --arg linked "$3" --arg merge "$4" --arg cross "${6:-}" \
     '.data.repository.issue.timelineItems.nodes |= map(select(.source.number != $n)) + [{isCrossRepository: ($cross == "cross"),
-      source: {number: $n, merged: ($merge != ""), body: $body, closingIssuesReferences: {nodes: [$linked | select(. != "") | {number: tonumber}]},
-        mergeCommit: (if $merge == "" then null else {oid: $merge, statusCheckRollup: (if $ci == "absent" then null else {contexts: {nodes:
-          {pass: [{__typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS"}, {__typename: "StatusContext", state: "SUCCESS"}],
-           fail: [{__typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS"}, {__typename: "CheckRun", status: "COMPLETED", conclusion: "FAILURE"}],
-           pending: [{__typename: "CheckRun", status: "IN_PROGRESS", conclusion: null}], none: []}[$ci]}} end)} end)}}]' \
-    "$file" > "$W/new" && mv "$W/new" "$file"
+      source: {number: $n, merged: ($merge != ""), body: $body, baseRefName: "main",
+        closingIssuesReferences: {nodes: [$linked | select(. != "") | {number: tonumber}]},
+        mergeCommit: (if $merge == "" then null else {oid: $merge} end)}}]' "$file" > "$W/new" && mv "$W/new" "$file"
+  [ -z "$4" ] || jq -n --arg ci "$5" --arg merge "$4" '
+    def run($id; $workflow; $event; $status; $conclusion; $number): {workflow_id: $workflow, name: "CI", event: $event,
+      status: $status, conclusion: $conclusion, run_number: $number, html_url: "https://github.com/o/r/actions/runs/\($id)"};
+    {workflow_runs: ({pass: [run(10; 1; "push"; "completed"; "failure"; 10), run(11; 1; "workflow_dispatch"; "completed"; "success"; 11)],
+      fail: [run(10; 1; "push"; "completed"; "success"; 10), run(11; 1; "push"; "completed"; "failure"; 11)],
+      pending: [run(10; 1; "push"; "in_progress"; null; 10)], none: [], empty: []}[$ci]
+      + if $ci == "empty" then [] else [run(20; 2; "issues"; "completed"; "failure"; 20)] end)}' > "$W/runs-$4@main.json"
 }
 referenced_by_issue() {
   jq '.data.repository.issue.timelineItems.nodes += [{isCrossRepository: false, source: {}}]' "$W/references-10.json" > "$W/new" \
@@ -602,13 +614,15 @@ tag_row "the version PR merged, main's CI running on its merge: the tag waits fo
 referenced 53 "**👷🏼‍♂️[CTO]:** v55, part of #10. The issues are closed: #1." 1 5353535aaaa fail
 tag_row "a second version PR, which GitHub links to #1, main's CI failed on its merge: the CTO makes it pass" \
   "⚠️ not tagged yet, main's CI ❌ on \`5353535\`" "CTO: make main's CI pass"
-for ci in none absent; do
+for ci in none empty; do
   referenced 53 "**👷🏼‍♂️[CTO]:** v55, part of #10." "" 5353535aaaa "$ci"
-  tag_row "no check on its merge ($ci): the CTO checks main's CI" \
+  tag_row "no run of main's CI on its merge ($ci): the CTO checks main's CI" \
     "⚠️ not tagged yet, main's CI ⚪ on \`5353535\`" "CTO: check main's CI"
 done
 referenced 53 "**👷🏼‍♂️[CTO]:** v55, part of #10." "" 5353535aaaa pass
 tag_row "main's CI passed on its merge: the CTO tags it" "⚪ not tagged yet, main's CI ✅ on \`5353535\`" "CTO: tag it"
+check "the CI read is of the version PR's merge, on the branch it merged into" \
+  bash -c 'grep -q "^api --paginate --slurp repos/o/r/actions/runs?head_sha=5353535aaaa&branch=main&per_page=100 " "$1"' _ "$CALLS"
 echo '[{"ref": "refs/tags/v55"}]' > "$W/refs.json"
 for ci in pending:⏳:— fail:❌:"CTO: make main's CI pass" none:⚪:"CTO: check main's CI" pass:✅:"CTO: publish the Release"; do
   referenced 53 "**👷🏼‍♂️[CTO]:** v55, part of #10." "" 5353535aaaa "${ci%%:*}"
@@ -802,6 +816,7 @@ check "each written with its own" \
 # 9. GitHub that cannot be read or written: exit 1, with gh's message and what failed.
 world && upstream 55 && issue 1 open "First" && pr 12 1 aaaaaaa1111 pass
 plan_issue 10
+referenced 20 "**👷🏼‍♂️[CTO]:** Part of #10." "" 2020202aaaa pass
 while IFS='|' read -r failing message; do
   STUB_FAIL="$failing" run --update
   check "$failing failing: exit 1, $message" \
@@ -818,15 +833,20 @@ contents/SQUAD.md|cannot read SQUAD.md, as gh says above
 matching-refs|cannot read the tags, as gh says above
 releases|cannot read the Releases, as gh says above
 CROSS_REFERENCED_EVENT|cannot read the PRs that reference the plan issue, as gh says above
+actions/runs|cannot read the CI on the version PR's merge, as gh says above
 issue edit|cannot write the plan issue #10, as gh says above
 CASES
-#    The PRs that reference the plan issue, for main's CI on the version PR's merge, garbled: the
-#    run stops too (agent-squad #604).
-echo '<html>' > "$W/references-10.json"
+#    The PRs that reference the plan issue, or the CI on the version PR's merge, garbled: the run
+#    stops too (agent-squad #604).
+cp "$W/references-10.json" "$W/references.kept" && echo '<html>' > "$W/references-10.json"
 run --update
 check "the PRs that reference the plan issue garbled: exit 1, cannot read the PRs that reference the plan issue" \
   bash -c '[ "$1" -eq 1 ] && [ "$(tail -1 <<<"$2")" = "plan: cannot read the PRs that reference the plan issue" ]' _ "$code" "$out"
-rm "$W/references-10.json"
+mv "$W/references.kept" "$W/references-10.json" && echo '<html>' > "$W/runs-2020202aaaa@main.json"
+run --update
+check "the CI on the version PR's merge garbled: exit 1, cannot read the CI on the version PR's merge" \
+  bash -c '[ "$1" -eq 1 ] && [ "$(tail -1 <<<"$2")" = "plan: cannot read the CI on the version PR'"'"'s merge" ]' _ "$code" "$out"
+rm "$W/references-10.json" "$W/runs-2020202aaaa@main.json"
 #    Once the release is tagged, the plan issue's comments are read for the timeline's post: a read
 #    that fails, or a garbled answer, stops the run too (agent-squad #584).
 echo '[{"ref": "refs/tags/v55"}]' > "$W/refs.json"

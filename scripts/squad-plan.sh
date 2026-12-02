@@ -180,10 +180,11 @@ table() {
     fi
     published="$(jq --arg tag "v$version" 'add // [] | any(.[]; .tag_name == $tag)' "$work/releases.json")" \
       || die "cannot read the Releases"
-    # The version PR once merged, with main's CI on its merge, the commit the tag names
-    # (agent-squad #604), from its version on main until the Release is published: among the PRs of
-    # this repository that reference the plan issue, the merged one that is its version PR, as an
-    # open one is, the highest-numbered of several; null when none is.
+    # The version PR once merged, with the CI of the branch it merged into on its merge, the
+    # commit the tag names (agent-squad #604), from its version on main until the Release is
+    # published: among the PRs of this repository that reference the plan issue, the merged one
+    # that is its version PR, as an open one is, the highest-numbered of several; null when none
+    # is. Its CI is branch_ci's, from squad-steps.jq, which release.sh shares.
     merged=null
     if [ "$charter" -ge "$version" ] && [ "$published" = false ]; then
       # shellcheck disable=SC2016 # the $ are GraphQL's variables
@@ -192,16 +193,19 @@ table() {
           repository(owner: $owner, name: $name) { issue(number: $number) {
             timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor }
               nodes { ... on CrossReferencedEvent { isCrossRepository source { ... on PullRequest {
-                number merged body closingIssuesReferences(first: 10) { nodes { number } }
-                mergeCommit { oid statusCheckRollup { contexts(first: 100) { nodes { __typename
-                  ... on CheckRun { status conclusion } ... on StatusContext { state } } } } } } } } } } } } }' \
+                number merged body baseRefName closingIssuesReferences(first: 10) { nodes { number } } mergeCommit { oid } } } } } } } } }' \
         </dev/null > "$work/references.pages" || die "cannot read the PRs that reference the plan issue, as gh says above"
       merged="$(jq -c -L "$here" --argjson plan_issue "$(jq .number <<<"$plan")" 'include "squad-steps";
         [.[].data.repository.issue.timelineItems.nodes[] | select(.isCrossRepository == false and .source.merged == true) | .source
-          | {number, body, closingIssuesReferences: .closingIssuesReferences.nodes, merge: .mergeCommit.oid,
-             statusCheckRollup: (.mergeCommit.statusCheckRollup.contexts.nodes // [])}
+          | {number, body, base: .baseRefName, closingIssuesReferences: .closingIssuesReferences.nodes, merge: .mergeCommit.oid}
           | select(version_pr_of($plan_issue))] | sort_by(.number) | last' "$work/references.pages")" \
         || die "cannot read the PRs that reference the plan issue"
+      if [ "$merged" != null ]; then
+        gh api --paginate --slurp "repos/$repo/actions/runs?head_sha=$(jq -r .merge <<<"$merged")&branch=$(jq -r .base <<<"$merged")&per_page=100" \
+          </dev/null > "$work/runs.pages" || die "cannot read the CI on the version PR's merge, as gh says above"
+        merged="$(jq -c -L "$here" --argjson merged "$merged" 'include "squad-steps"; $merged + {ci: ([.[].workflow_runs[]] | branch_ci)}' \
+          "$work/runs.pages")" || die "cannot read the CI on the version PR's merge"
+      fi
     fi
     release="$(jq -nc --argjson charter "$charter" --argjson version "$version" --argjson tagged "$tagged" --argjson by "${installed:-null}" \
       --argjson published "$published" --argjson posted "$posted" --argjson merged "$merged" \
@@ -316,7 +320,7 @@ table() {
            # (agent-squad #604): ✅ passed, ⏳ running, ❌ failed, ⚪ not run, or not run as far
            # as the plan can tell, when no merged PR is the version PR; and the CTO'"'"'s step
            # until it has passed.
-           + [($release.merged | if . == null then "⚪" else {"CI ✅": "✅", "CI ⏳": "⏳", "CI ❌": "❌", "no CI": "⚪"}[ci] end) as $ci
+           + [{passed: "✅", running: "⏳", failed: "❌", none: "⚪"}[$release.merged.ci.state // "none"] as $ci
             | ($release.merged | if . == null then "main'"'"'s CI ⚪, no merged version PR"
                else "main'"'"'s CI \($ci) on `\(.merge[0:7])`" end) as $main_ci
             | {"✅": null, "⏳": "—", "❌": "CTO: make main'"'"'s CI pass", "⚪": "CTO: check main'"'"'s CI"}[$ci] as $ci_next

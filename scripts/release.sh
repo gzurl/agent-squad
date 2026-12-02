@@ -57,30 +57,21 @@ if gh release view "$tag" --repo "$repo" >/dev/null 2>&1 </dev/null; then
   refuse "$tag already has a Release"
 fi
 
-# 2. main's CI on the tag's commit (agent-squad #604), as GitHub's check rollup of the commit shows
-#    it, each check at its latest attempt: every check that ran on main, none of them failed and
-#    none still running. Checks that ran on another branch, such as a pull request's, are not
-#    main's, so a tag on a commit main does not hold finds none.
+# 2. main's CI on the tag's commit (agent-squad #604): GitHub Actions' runs of the commit on main,
+#    those a push started and those started by hand, judged by branch_ci from squad-steps.jq, which
+#    the plan's tag row shares. A tag on a commit main does not hold finds none.
 commit="$(git -C "$root" rev-parse "$tag^{commit}")"
 short="${commit:0:7}"
-# shellcheck disable=SC2016 # the $ are GraphQL's and jq's variables
-ci="$(gh api graphql -F owner="${repo%/*}" -F name="${repo#*/}" -F oid="$commit" -f query='
-  query($owner: String!, $name: String!, $oid: GitObjectID!) { repository(owner: $owner, name: $name) {
-    object(oid: $oid) { ... on Commit { statusCheckRollup { contexts(first: 100) { nodes {
-      ... on CheckRun { name status conclusion checkSuite { branch { name } } } } } } } } } }' \
-  --jq '[.data.repository.object.statusCheckRollup.contexts.nodes // [] | .[] | select(.checkSuite.branch.name? == "main")] as $runs
-    | def names: map(.name) | unique | join(", ");
-    [$runs[] | select(.status == "COMPLETED"
-      and (.conclusion | IN("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE")))] as $failed
-    | [$runs[] | select(.status != "COMPLETED")] as $running
-    | if $runs == [] then "none" elif $failed != [] then "failed (\($failed | names))"
-      elif $running != [] then "running (\($running | names))" else "passed" end' </dev/null)" \
+runs="$(gh api --paginate --slurp "repos/$repo/actions/runs?head_sha=$commit&branch=main&per_page=100" </dev/null)" \
   || refuse "gh cannot read main's CI on $tag's commit, $short"
+ci="$(jq -r -L "$(dirname "$0")" 'include "squad-steps";
+  [.[].workflow_runs[]] | branch_ci | .state + (if .runs == [] then "" else " (\(.runs | join(", ")))" end)' <<<"$runs" 2>/dev/null)" \
+  || refuse "gh's answer on main's CI on $tag's commit, $short, cannot be read"
 case "$ci" in
   passed) ;;
   none) refuse "main's CI has not run on $tag's commit, $short; publish $tag once it has run there and passed" ;;
   running*) refuse "main's CI on $tag's commit, $short, is still running ${ci#running }; publish $tag once it has passed" ;;
-  *) refuse "main's CI on $tag's commit, $short, ${ci}; publish $tag once it passes" ;;
+  *) refuse "main's CI on $tag's commit, $short, failed ${ci#failed }; publish $tag once it passes" ;;
 esac
 
 # 3. The notes: the version's CHANGELOG entry, from its heading to the next one, as the tag has it.
