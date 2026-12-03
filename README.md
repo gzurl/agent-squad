@@ -415,6 +415,10 @@ the `claude plugin disable` line the installer printed, in the main checkout; th
   Linux and Git Bash already have.
 - **macOS or Linux.** The squad is tested on both, and on Linux in CI. Windows with Git Bash is
   best effort: it is untested in CI.
+- **Optional: [rtk](https://www.rtk-ai.app/)** (`brew install rtk`, then `rtk init -g` and a
+  restart of the sessions), which filters the output of the commands the agents type to save
+  tokens. The squad works with or without it; with it, an agent runs a command through
+  `rtk proxy` when its exact output matters, since the filter can hide an error.
 
 Before it touches anything, the installer checks that `gh`, git, jq, tar and a SHA-256 tool are there, and that
 `gh` is logged in and can read `gzurl/agent-squad`. If something is missing, it stops and says
