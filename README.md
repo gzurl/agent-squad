@@ -488,7 +488,8 @@ the installer touches only the files listed before it:
 ├── AGENTS.md, CLAUDE.md → AGENTS.md      in git    your conventions, and the charter's import
 ├── .agent-squad-checks                   in git    the checks the pre-push gate runs
 ├── .gitignore                            in git    ignores .agent-squad/, the local settings, the commands
-├── .github/                              in git    issue and PR templates, only if you had none
+├── .github/                              in git    issue and PR templates, and Dependabot's
+│                                                   configuration, each only if you had none
 ├── .claude/settings.local.json           ignored   the squad's hooks, its board, and the worktrees' instructions
 │                                                   left out, next to your settings
 ├── .claude/commands/squad-*.md           ignored   the squad's commands
@@ -523,6 +524,12 @@ To check the installation at any time, run `.agent-squad/playbook/scripts/squad-
 in the main checkout. It changes nothing: it prints `check: ok` or `check: FAILED` with the reason
 for each item, and proves that the pre-push gate refuses a failing check. Until the CTO has
 finished `BOOTSTRAP.md`, the items it leaves to the CTO fail.
+
+The squad turns [Dependabot](https://docs.github.com/code-security/dependabot) on, so that your
+project hears of new versions of its dependencies and of known vulnerabilities in them. The
+installer adds `.github/dependabot.yml`, which checks once a week, groups the minor and patch
+updates of each ecosystem into one pull request and opens one per major update. The CTO adds your
+project's ecosystems to it, and turns on Dependabot's alerts and security updates on GitHub.
 
 **Never run `git clean -d` with `-x` or `-X` in the main checkout.** It deletes what git ignores
 there: the playbook, the snapshots, the evidence and `.claude/settings.local.json`, and with `-ff`

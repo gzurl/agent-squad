@@ -42,7 +42,7 @@ opens an issue from it, credits you, and closes the pull request with a link to 
 | `SQUAD.md`, `BOOTSTRAP.md`, `README.md` | The charter, the CTO's one-time setup, and the README | Yes |
 | `commands/squad-*.md` | The squad's commands, one file each (`/squad-save-state`, `/squad-upgrade` and the rest) | Yes; the installer copies them into `.claude/commands/` |
 | `scripts/squad-*.sh`, `.githooks/pre-push` | The installer and the uninstaller, the session hooks, the merge gate, the checks runner, the token report, the stall detector, the list of what came from outside, the check of the latest release and the pre-push gate | Yes |
-| `.github/ISSUE_TEMPLATE/task.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `templates/` | Templates the CTO starts from | Yes; the installer copies the GitHub ones when missing |
+| `.github/ISSUE_TEMPLATE/task.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/dependabot.yml`, `templates/` | Templates the CTO starts from | Yes; the installer copies the GitHub ones when missing |
 | `CHANGELOG.md` | What each version changes | Yes, to read |
 | `LICENSE` | The MIT License | Yes, so every installed playbook carries it |
 | `SECURITY.md` | How to report a vulnerability in private | Yes, unused there: a release carries it so that tools reading the release's archive, such as OpenSSF Scorecard, find it |
