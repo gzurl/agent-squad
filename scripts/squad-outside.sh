@@ -5,6 +5,8 @@
 # account decides, never a signature, since anyone can type one. It lists:
 # - the open issues and PRs opened from outside that wait for their triage: labelled needs-triage,
 #   or with no owner label, as when the triage workflow did not run;
+# - apart from them, the open PRs that Dependabot opened, which wait for the CTO's decision rather
+#   than a triage (agent-squad #616), unless labelled needs-ceo, which says the CEO decides;
 # - the comments that outside accounts wrote or edited since the last triage, on an issue's or a
 #   PR's conversation and on a PR's code, and the reviews they submitted since then on an open PR,
 #   each with its account.
@@ -19,10 +21,11 @@
 # their bodies run to megabytes, over what one command's arguments may hold.
 #
 # Usage: squad-outside.sh [--mark <time>]
-# Output: one line per finding, tab-separated: "item", "comment" or "review", the issue or PR ("#12"
-#   or "PR #34"), the URL, the account, its association, and when it was opened, written, edited or
-#   submitted (local time). Nothing when there is nothing. Then, on stderr, the --mark command for
-#   this listing; <time> is the one it names, as GitHub writes times. --mark prints nothing.
+# Output: one line per finding, tab-separated: "item", "update" (Dependabot's), "comment" or
+#   "review", the issue or PR ("#12" or "PR #34"), the URL, the account, its association, and when
+#   it was opened, written, edited or submitted (local time). Nothing when there is nothing. Then,
+#   on stderr, the --mark command for this listing; <time> is the one it names, as GitHub writes
+#   times. --mark prints nothing.
 # Exit: 0 done; 1 GitHub could not be read, so nothing was listed, or the mark could not be kept;
 #   2 bad usage, or not run from a checkout of a project the squad is installed in.
 set -u
@@ -113,11 +116,16 @@ jq -nr --slurpfile opened "$work/opened.json" --slurpfile conversation "$work/co
   def local: fromdateiso8601 | strflocaltime("%Y-%m-%d %H:%M");
   def outside: .association | IN("OWNER", "MEMBER", "COLLABORATOR") | not;
   def untriaged: any(.labels[]; endswith("needs-triage")) or (any(.labels[]; test("owner:(cto|dev|qa)$")) | not);
+  # The pull requests Dependabot opens: its account is a GitHub App, whose login no person can take.
+  def dependabot: .pr and .login == "dependabot[bot]";
+  def undecided: any(.labels[]; endswith("needs-ceo")) | not;
   def since: $since == "" or .at >= $since;
   def written($kind): select(outside) | select(.at != null) | select(since)
     | [$kind, "\(if .pr then "PR " else "" end)#\(.on)", .url, .login, .association, (.at | local)];
-  ([$opened[0] | sort_by(.number)[] | select(outside) | select(untriaged)
+  ([$opened[0] | sort_by(.number)[] | select(outside) | select(dependabot | not) | select(untriaged)
     | ["item", "\(if .pr then "PR " else "" end)#\(.number)", .url, .login, .association, (.at | local)]]
+   + [$opened[0] | sort_by(.number)[] | select(dependabot) | select(undecided)
+    | ["update", "PR #\(.number)", .url, .login, .association, (.at | local)]]
    + [$conversation[0] + $code[0] | sort_by(.at)[] | written("comment")]
    + [$reviews | add // [] | sort_by(.at // "")[] | written("review")])
   | .[] | @tsv' || exit 1

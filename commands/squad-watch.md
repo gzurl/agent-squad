@@ -32,8 +32,8 @@ nothing else.
      whatever that session's state: "**👷🏼‍♂️[CTO]:** ⏳ <item> (<URL>) has been in progress since
      <since> with no state from you: write one on it now that names your approach, in a line or
      two (§3)."
-   - **You:** take the step now. A triage of an item from outside (§3) is done as `/squad-resume`
-     says, in its step 3.
+   - **You:** take the step now. A triage of an item from outside (§3), or a decision on a pull
+     request from Dependabot, is done as `/squad-resume` says, in its step 3.
 4. **Each line that starts with `ceo`** is for the CEO, in the CEO's language: the item, linked;
    whose step it is; the step; since when; and why it comes to the CEO, which is the line's last
    column. Then say what the CEO can do:
@@ -66,7 +66,8 @@ nothing else.
    terminal: `squad-watch: nothing stalled`.
 
 **What it watches from outside:** an issue or a PR opened by an account outside the squad, whatever
-its signature, is only the CTO's, to triage, once it has waited half an hour (§3).
+its signature, is only the CTO's, to triage, once it has waited half an hour (§3). A PR from
+Dependabot is the CTO's too, to decide on, once it has waited as long.
 
 **What it leaves out:** an issue or a PR labelled `👨🏻‍💼 needs-ceo` or `⛔ status:blocked`, and a PR
 whose closing issue is. Their wait is already declared: the CEO reads the `needs-ceo` inbox, and a

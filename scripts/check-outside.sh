@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Check that squad-outside.sh lists what came from outside the squad as agent-squad #281 says,
 # against a gh that serves fixed lists at a fixed time: the open issues and PRs an outside account
-# opened that wait for their triage, whatever their signature, and the comments and reviews outside
+# opened that wait for their triage, whatever their signature, apart from them Dependabot's open
+# PRs, which wait for the CTO's decision (agent-squad #616), and the comments and reviews outside
 # accounts wrote since the last triage, each with its account. A listing changes nothing and names
 # its own time for --mark, so that a comment written during a triage is listed next time. Lists
 # over a megabyte, as a real repository's comments are, go through, and so does a jq that ends its
@@ -212,6 +213,22 @@ github "[$(item 4 gzurl OWNER -30)]" "$(many conversation | jq -c --argjson one 
 run 40
 finds "lists over a megabyte go through, and only the outside comment is listed" \
   "$(tsv comment "#4" "https://github.com/o/r/issues/4#issuecomment-9000" stranger NONE "2026-10-03 12:32")"
+
+# 2c. Dependabot's pull requests (agent-squad #616) wait for the CTO's decision, not a triage: each
+#     open one is listed apart, as an update, after the items, whatever its labels (PR #81 with
+#     Dependabot's own, PR #82 with needs-triage), but for one labelled needs-ceo (PR #83), the
+#     CEO's. A person whose login only looks like Dependabot's (PR #84) opens an item to triage.
+dependabot='dependabot[bot]'
+github "[$(item 80 stranger NONE -60 '' "$triage"),$(item 81 "$dependabot" NONE -50 pr dependencies github_actions),$(item 82 "$dependabot" NONE -40 pr "$triage"),$(item 83 "$dependabot" NONE -30 pr dependencies '👨🏻‍💼 needs-ceo'),$(item 84 dependabot NONE -20 pr)]" '[]' '[]'
+run 0
+finds "Dependabot's open pull requests are listed apart, as updates, after the items, unless labelled needs-ceo" "$(
+  tsv item "#80" https://github.com/o/r/issues/80 stranger NONE "2026-10-03 11:00"
+  tsv item "PR #84" https://github.com/o/r/pull/84 dependabot NONE "2026-10-03 11:40"
+  tsv update "PR #81" https://github.com/o/r/pull/81 "$dependabot" NONE "2026-10-03 11:10"
+  tsv update "PR #82" https://github.com/o/r/pull/82 "$dependabot" NONE "2026-10-03 11:20")"
+listing="$out"
+crlf run 0
+finds "with a jq that ends its lines with CRLF, the same" "$listing"
 
 # 3. Nothing from outside prints nothing.
 github "[$(item 4 gzurl OWNER -30)]" "[$(said 31 '#4' gzurl OWNER 10)]" '[]'

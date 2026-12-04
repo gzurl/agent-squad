@@ -12,7 +12,9 @@
 #   no state on it since five minutes before the issue went in progress, to write one that names
 #   its approach (agent-squad #521, #561); with no owner label, the CTO;
 # - an issue or a PR opened from outside the squad and not triaged yet, labelled needs-triage or
-#   with no owner label: the CTO, to triage it (agent-squad #281).
+#   with no owner label: the CTO, to triage it (agent-squad #281);
+# - a PR that Dependabot opened, from outside too, whatever its labels: the CTO, to decide on it
+#   (SQUAD.md §3, agent-squad #616).
 # Outside means an author whose association GitHub reports as neither the repository's owner, nor
 # a member of its organization, nor a collaborator (§3): the account decides, never a signature.
 # So the next steps above follow an issue or a PR from inside only. Inside, a PR's author is the
@@ -150,8 +152,10 @@ result="$(jq -nc -L "$(dirname "$0")" --slurpfile prs "$work/prs.json" --slurpfi
   def declared: any((.labels // [])[].name; endswith("needs-ceo") or endswith("status:blocked"));
   ($issues | map({key: (.number | tostring), value: declared}) | from_entries) as $waits
   | def waits: declared or any(closes[]; $waits[tostring] // false);
-  # An outside item waits for its triage while it carries needs-triage or no owner label.
+  # An outside item waits for its triage while it carries needs-triage or no owner label; a pull
+  # request Dependabot opened waits, while open, for the CTO to decide on it (agent-squad #616).
   def untriaged: any(.labels[].name; endswith("needs-triage")) or (any(.labels[].name; test("owner:(cto|dev|qa)$")) | not);
+  def dependabot: .pull_request != null and .user.login == "dependabot[bot]";
   # An issue in progress whose owner has written no state on it since its label was set (agent-squad
   # #521): its owner owes one that names the approach, counted from that label, whatever the
   # activity since. A state written up to five minutes before the label counts too, as written in
@@ -169,9 +173,11 @@ result="$(jq -nc -L "$(dirname "$0")" --slurpfile prs "$work/prs.json" --slurpfi
   ([$prs | sort_by(.number)[] | select(inside) | select(waits | not) | {item: "PR #\(.number)", url, from: .updatedAt} + pr_step($verdicts)]
    + [$issues | sort_by(.number)[] | select(inside) | select(declared | not) | select(any(.labels[].name; endswith("status:in-progress")))
       | {item: "#\(.number)", url} + (stateless // ({from: .updatedAt} + issue_step))]
-   + [$outside | to_entries | sort_by(.key | tonumber)[] | .value | select(declared | not) | select(untriaged)
-      | {item: "\(if .pull_request then "PR " else "" end)#\(.number)", url: .html_url, from: .created_at,
-         owner: "CTO", step: "triage it: \(.user.login) opened it from outside the squad (\(.author_association))"}])
+   + [$outside | to_entries | sort_by(.key | tonumber)[] | .value | select(declared | not)
+      | {item: "\(if .pull_request then "PR " else "" end)#\(.number)", url: .html_url, from: .created_at, owner: "CTO"}
+        + if dependabot then {step: "decide on it: Dependabot proposes an update, to accept, decline or bring to the CEO (§3)"}
+          elif untriaged then {step: "triage it: \(.user.login) opened it from outside the squad (\(.author_association))"}
+          else empty end])
   # A wait for a requested reviewer comes to the CEO once it is an hour quiet, whatever the
   # sessions, and no one is pinged for it. A missing state is asked of its owner 15 minutes after
   # its issue went in progress, even while that owner is busy, since a busy owner is the one who
