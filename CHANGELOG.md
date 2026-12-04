@@ -1,5 +1,40 @@
 # Changelog
 
+## v81 — 2026-12-04
+- **Installing the squad turns Dependabot on** (#617, the CEO's choice). The installer creates
+  `.github/dependabot.yml` when the project has none. With it, Dependabot checks once a week,
+  groups each ecosystem's minor and patch updates into one pull request, and opens one per major
+  update. The file starts with `github-actions` alone, and the CTO adds the project's ecosystems.
+  `--check` fails until the file is tracked, and `BOOTSTRAP.md` row 9c turns on Dependabot's alerts
+  and security updates. The README says so.
+- **A pull request from Dependabot is decided by the CTO, not triaged** (#616, the CEO's choice;
+  raised by another project's DEV). §3: the CTO reads the release notes of every version an update
+  spans, and accepts or declines a patch or minor update itself. A major update, a `0.x` update
+  whose second number changes, and a minor one that announces a breaking change or touches
+  something sensitive go to the CEO, labelled `needs-ceo`. The decision is written on an issue.
+  DEV brings an accepted update into a pull request of its own, which credits Dependabot. A
+  declined one is closed, and Dependabot is told not to propose that version again.
+  `squad-outside.sh` lists Dependabot's open pull requests apart, as `update`, and the stall watch
+  asks the CTO for a decision that has waited.
+- **A plan issue no longer gathers blank lines** (#615, found by another project's CTO). Each
+  `squad-plan.sh --update` that rewrote a plan issue added a blank line at the end of its
+  description. It now adds none, and drops those already there at its next rewrite.
+- **The README names rtk as an optional tool** (#612, the CEO's choice), with its caveat: an agent
+  runs a command through `rtk proxy` when its exact output matters.
+- **This repository's own triage and CI** (#620; #623, found by DEV; #626, found by QA). Since
+  2026-12-02, GitHub has blocked `pull_request_target` in public repositories, so this
+  repository's triage workflow labels an outside pull request within a day, as §3 now says. An
+  outside issue is still labelled at once. CI uses `actions/upload-artifact` 7.0.2, the first
+  update that Dependabot proposed, accepted under the new rule. Nothing changes for a project.
+- **Upgrading from v80:** by hand, add the project's ecosystems to the `.github/dependabot.yml`
+  that the installer created, commit it through the installer's pull request, and turn on
+  Dependabot's alerts and security updates (`BOOTSTRAP.md` row 9c). `--check` fails until the file
+  is tracked. A project that already had a Dependabot configuration keeps it: bring it to the
+  template's weekly schedule and grouping, or keep it as it is, with the CEO, and turn on the
+  alerts and security updates the same way. §3 changes, and so do `/squad-resume` and
+  `/squad-watch`. Restart the three sessions, as after any upgrade, to load v81's charter and
+  commands (README, *Upgrade*).
+
 ## v80 — 2026-12-02
 - **A release is tagged on green CI** (#604, the CEO's choice; found by QA in v79's release
   checks). §3: in every project, a release's tag waits for the CI of the branch it is cut from,
