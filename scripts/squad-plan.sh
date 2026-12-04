@@ -351,14 +351,18 @@ table() {
 }
 
 # `rewrite <plan issue> <table>` writes the table between the plan issue's markers, when it changed
-# with its time left out, and says which: "updated" or "unchanged".
+# with its time left out, and says which: "updated" or "unchanged". The rest of the description is
+# written as it was, but for the blank lines at its end, which it drops, whitespace-only ones
+# included, keeping the newline of the last line that is not blank; and it adds no newline of its
+# own, which jq -r would (agent-squad #615).
 rewrite() {
   local number
   number="$(jq -r .number <<<"$1")"
-  jq -r -L "$here" --arg table "$2" 'include "squad-steps"; .body | plan_parts as $parts
+  jq -j -L "$here" --arg table "$2" 'include "squad-steps"; .body | plan_parts as $parts
     | def timeless: gsub(" · updated [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}"; "") | ltrimstr("\n") | rtrimstr("\n");
     if ($parts.table | timeless) == ($table | timeless) then empty
-    else $parts.before + "<!-- squad-plan:start -->\n" + $table + "\n<!-- squad-plan:end -->\n" + $parts.after | .[1:-1] end' \
+    else $parts.before + "<!-- squad-plan:start -->\n" + $table + "\n<!-- squad-plan:end -->\n" + $parts.after | .[1:-1]
+      | sub("\n[ \t\n]*\\z"; "\n") end' \
     <<<"$1" > "$work/body.md"
   if [ ! -s "$work/body.md" ]; then
     echo unchanged

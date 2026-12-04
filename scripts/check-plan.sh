@@ -158,11 +158,12 @@ esac
 if [ -n "$filter" ]; then jq -r "$filter" <<<"$json"; else printf '%s\n' "$json"; fi
 GH
 chmod +x "$lab/bin/gh"
-# jq as on Windows (agent-squad #405), in the runs that `crlf <command...>` makes: every line it
-# writes ends with CRLF. The stub gh, which uses jq for its own --jq, sets it aside.
+# jq as on Windows (agent-squad #405), in the runs that `crlf <command...>` makes: every newline it
+# writes is CRLF, and a text it ends without one, as jq -j does, still ends so (agent-squad #615).
+# The stub gh, which uses jq for its own --jq, sets it aside.
 mkdir -p "$lab/crlf"
-printf '#!/usr/bin/env bash\n[ -n "${STUB_CRLF:-}" ] || exec %q "$@"\n%q "$@" | awk %q\nexit "${PIPESTATUS[0]}"\n' \
-  "$(command -v jq)" "$(command -v jq)" '{ printf "%s\r\n", $0 }' > "$lab/crlf/jq"
+printf '#!/usr/bin/env bash\n[ -n "${STUB_CRLF:-}" ] || exec %q "$@"\n%q "$@" | perl -pe %q\nexit "${PIPESTATUS[0]}"\n' \
+  "$(command -v jq)" "$(command -v jq)" 's/\n\z/\r\n/' > "$lab/crlf/jq"
 chmod +x "$lab/crlf/jq"
 crlf() { STUB_CRLF=1 PATH="$lab/crlf:$PATH" "$@"; }
 export PATH="$lab/bin:$PATH" CALLS="$lab/calls" W="$lab/world" TZ=UTC
@@ -776,6 +777,38 @@ check "a state changed: it writes again" \
 run
 check "and a run without --update writes nothing" bash -c '[ "$1" -eq 0 ] && ! grep -q "^plan: " <<<"$2"' _ "$(edits)" "$out"
 
+# 7b. The description's end (agent-squad #615): a rewrite adds no newline at its end, and drops the
+#     blank lines it finds there, whitespace-only ones included, keeping the final newline of the
+#     last line that is not blank; the rest is written byte for byte. Read as JSON, every byte of
+#     it, since $( ) drops the newlines at a text's end.
+world
+issue 1 open "First" "👨🏼‍💻 owner:dev"
+plan_issue 10
+run
+table="$out"
+# `body_json` prints the plan issue's description as JSON; `expected <end>` prints, so, the
+# description with the table, then <end> after its last line.
+body_json() { jq '.[] | select(.number == 10) | .body' "$W/issues.json"; }
+expected() {
+  jq -n --arg table "$table" --arg end "$1" \
+    '"The plan of v55.\n\n<!-- squad-plan:start -->\n" + $table + "\n<!-- squad-plan:end -->\n\n- [ ] CEO: read the README" + $end'
+}
+for end in "" $'\n'; do
+  set_issue 10 '.body = $body' --arg body "$PLAN_BODY$end"
+  run --update
+  check "a description that ends with $([ -n "$end" ] && echo a || echo no) newline is rewritten so, adding none" \
+    bash -c '[ "$1" -eq 1 ] && [ "$2" = "$3" ]' _ "$(edits)" "$(body_json)" "$(expected "$end")"
+done
+set_issue 10 '.body = $body' --arg body "$PLAN_BODY"$'\n\n\n  \n\t\n\n'
+run --update
+check "blank lines at its end, whitespace-only ones included, are dropped at the next rewrite" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" = "$3" ]' _ "$(edits)" "$(body_json)" "$(expected $'\n')"
+set_issue 1 '.labels += [{name: "🚧 status:in-progress"}]'
+run --update
+table="$(grep -vF 'plan: #10' <<<"$out")"
+check "and rewritten again, it ends as it did" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" = "$3" ]' _ "$(edits)" "$(body_json)" "$(expected $'\n')"
+
 # 8. Two plan issues, in a repository that tracks SQUAD.md: v55's, with the release's own steps, and a
 #    phase's, whose milestone names no version, with the plan's step alone. Each gets its own
 #    milestone's table, in the order of their numbers, a blank line between them, and is written
@@ -957,6 +990,9 @@ check "with a jq that ends its lines with CRLF: the same sub-issues added and re
   bash -c '[ "$1" -eq 0 ] && [ "$(tail -1 <<<"$2")" = "plan: #10 updated; sub-issues added: #1, #2; sub-issues removed: #4; #3 left under its parent #50" ] \
     && [ "$3" = "1:10 2:10 3:50 4:- 5:10 9:- 10:- " ] && [ "$4" -eq 0 ]' \
   _ "$code" "$out" "$(parents)" "$(jq -r '.[] | select(.number == 10) | .body' "$W/issues.json" | tr -cd '\r' | wc -c)"
+check "and the description ends as it did, with no newline added (agent-squad #615)" \
+  bash -c 'jq -e "$1" "$2" >/dev/null' _ '.[] | select(.number == 10) | .body | endswith("read the README")' \
+  "$W/issues.json"
 
 #     GitHub allows 100 sub-issues per issue (QA's finding on PR #393): a milestone of 102 closed
 #     issues gets its first 100, the line names the two left out, and the exit status stays 0. The
