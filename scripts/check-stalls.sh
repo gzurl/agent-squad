@@ -9,7 +9,8 @@
 # and the CEO told once if it is still there an hour later. A session that waits on the CEO, or is
 # not open, is reported to the CEO at once; a busy one never. Activity starts a stall afresh. An
 # issue or a PR opened from outside the squad, by the account's association and whatever its
-# signature, is the CTO's to triage once it has waited 30 minutes, and nobody else's (#281). An
+# signature, is the CTO's to triage once it has waited 30 minutes, and nobody else's (#281); a PR
+# that Dependabot opened is the CTO's to decide on, whatever its labels (#616). An
 # approved PR with a review still requested on GitHub waits for that reviewer: nobody is pinged, and
 # the CEO is told once it has been quiet for an hour, whatever the sessions (#306). An issue in
 # progress whose owner has written no state on it since five minutes before its label was set is
@@ -405,6 +406,21 @@ rm -f "$state"
 github '[]' "[$(issue 40 '' '' 40)]" "[$(opened 40 stranger NONE 40 '' "$triage" "$needs_ceo")]"
 run 0 "${everyone_idle[@]}"
 finds "an outside item whose wait is declared, needs-ceo, is not watched" ""
+#     A pull request Dependabot opened (agent-squad #616) is the CTO's to decide on once it has
+#     waited 30 minutes, whatever its labels: PR #46 with Dependabot's own, PR #47 with an owner
+#     label, which would end a triage. PR #48 is 20 minutes old, and PR #49, labelled needs-ceo, is
+#     the CEO's.
+rm -f "$state"
+dependabot='dependabot[bot]'
+github "[$(pr 46 none "$head1" 40),$(pr 47 none "$head1" 40),$(pr 48 none "$head1" 20),$(pr 49 none "$head1" 40)]" '[]' \
+  "[$(opened 46 "$dependabot" NONE 40 pr dependencies),$(opened 47 "$dependabot" NONE 40 pr '👷🏼‍♂️ owner:cto'),$(opened 48 "$dependabot" NONE 20 pr),$(opened 49 "$dependabot" NONE 40 pr "$needs_ceo")]"
+run 0 "${everyone_idle[@]}"
+decide="decide on it: Dependabot proposes an update, to accept, decline or bring to the CEO (§3)"
+finds "a pull request from Dependabot is the CTO's to decide on after 30 minutes, whatever its labels" "$(
+  tsv ping CTO "PR #46" https://github.com/o/r/pull/46 "$decide" "2026-10-03 11:20" ""
+  tsv ping CTO "PR #47" https://github.com/o/r/pull/47 "$decide" "2026-10-03 11:20" "")"
+run 5 "${everyone_idle[@]}"
+finds "and it is pinged once" ""
 
 # 6f. A project whose open PRs, reviews and issues hold megabytes of text, past what macOS allows a
 #     command's arguments in all and Linux one argument: every list reaches jq through a file, and

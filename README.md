@@ -531,6 +531,13 @@ installer adds `.github/dependabot.yml`, which checks once a week, groups the mi
 updates of each ecosystem into one pull request and opens one per major update. The CTO adds your
 project's ecosystems to it, and turns on Dependabot's alerts and security updates on GitHub.
 
+Dependabot's pull requests come from outside the squad, so nobody checks them out or runs them.
+The CTO decides on each: it reads the release notes of every version the update spans, and accepts
+or declines a patch or minor update. A major update, or any other that may break something, comes
+to you, labelled `needs-ceo`. DEV brings an accepted update into a pull request of its own, which
+credits Dependabot and which QA reviews like any other; a declined one is closed, and Dependabot is
+told not to propose that version again. `SQUAD.md` §3 has the rule.
+
 **Never run `git clean -d` with `-x` or `-X` in the main checkout.** It deletes what git ignores
 there: the playbook, the snapshots, the evidence and `.claude/settings.local.json`, and with `-ff`
 the worktrees too.
