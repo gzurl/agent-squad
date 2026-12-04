@@ -216,16 +216,20 @@ finds "lists over a megabyte go through, and only the outside comment is listed"
 
 # 2c. Dependabot's pull requests (agent-squad #616) wait for the CTO's decision, not a triage: each
 #     open one is listed apart, as an update, after the items, whatever its labels (PR #81 with
-#     Dependabot's own, PR #82 with needs-triage), but for one labelled needs-ceo (PR #83), the
-#     CEO's. A person whose login only looks like Dependabot's (PR #84) opens an item to triage.
+#     Dependabot's own, PR #82 with needs-triage, PR #85 with status:blocked, agent-squad #626),
+#     but for one labelled needs-ceo (PR #83), the CEO's. A person whose login only looks like
+#     Dependabot's (PR #84) opens an item to triage, and so does an issue under Dependabot's login
+#     (#86), which is no pull request (agent-squad #626).
 dependabot='dependabot[bot]'
-github "[$(item 80 stranger NONE -60 '' "$triage"),$(item 81 "$dependabot" NONE -50 pr dependencies github_actions),$(item 82 "$dependabot" NONE -40 pr "$triage"),$(item 83 "$dependabot" NONE -30 pr dependencies '👨🏻‍💼 needs-ceo'),$(item 84 dependabot NONE -20 pr)]" '[]' '[]'
+github "[$(item 80 stranger NONE -60 '' "$triage"),$(item 81 "$dependabot" NONE -50 pr dependencies github_actions),$(item 82 "$dependabot" NONE -40 pr "$triage"),$(item 83 "$dependabot" NONE -30 pr dependencies '👨🏻‍💼 needs-ceo'),$(item 84 dependabot NONE -20 pr),$(item 85 "$dependabot" NONE -10 pr '⛔ status:blocked'),$(item 86 "$dependabot" NONE -5)]" '[]' '[]'
 run 0
-finds "Dependabot's open pull requests are listed apart, as updates, after the items, unless labelled needs-ceo" "$(
+finds "Dependabot's open pull requests are listed apart, as updates, after the items, unless labelled needs-ceo; a lookalike's and an issue are items" "$(
   tsv item "#80" https://github.com/o/r/issues/80 stranger NONE "2026-10-03 11:00"
   tsv item "PR #84" https://github.com/o/r/pull/84 dependabot NONE "2026-10-03 11:40"
+  tsv item "#86" https://github.com/o/r/issues/86 "$dependabot" NONE "2026-10-03 11:55"
   tsv update "PR #81" https://github.com/o/r/pull/81 "$dependabot" NONE "2026-10-03 11:10"
-  tsv update "PR #82" https://github.com/o/r/pull/82 "$dependabot" NONE "2026-10-03 11:20")"
+  tsv update "PR #82" https://github.com/o/r/pull/82 "$dependabot" NONE "2026-10-03 11:20"
+  tsv update "PR #85" https://github.com/o/r/pull/85 "$dependabot" NONE "2026-10-03 11:50")"
 listing="$out"
 crlf run 0
 finds "with a jq that ends its lines with CRLF, the same" "$listing"
