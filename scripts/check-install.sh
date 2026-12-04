@@ -117,6 +117,7 @@ item_branch="git knows the remote's default branch, the one the gate protects"
 item_lfs="Git LFS's pre-push runs from hooks/pre-push.local"
 item_mods="the squad's mods are enabled from the playbook"
 item_excludes="the worktrees' copies of the project's instructions are left out of every session"
+item_dependabot="Dependabot's configuration exists and is tracked"
 # The squad's entries of claudeMdExcludes, as the installer writes them (agent-squad #416).
 squad_excludes='["**/.agent-squad/worktrees/*/CLAUDE.md", "**/.agent-squad/worktrees/*/.claude/CLAUDE.md", "**/.agent-squad/worktrees/*/.claude/rules/**"]'
 # `check_reports [<item>...]` runs --check on the project and passes when the items that fail are
@@ -127,7 +128,7 @@ check_reports() {
   code=$?
   failed="$(sed -n 's/^check: FAILED  \([^:]*\):.*/\1/p' <<<"$out" | LC_ALL=C sort)"
   if [ $# -eq 0 ]; then
-    [ "$code" -eq 0 ] && [ -z "$failed" ] && [ "$(grep -c '^check: ok ' <<<"$out")" -eq 14 ]
+    [ "$code" -eq 0 ] && [ -z "$failed" ] && [ "$(grep -c '^check: ok ' <<<"$out")" -eq 15 ]
   else
     [ "$code" -eq 1 ] && [ "$failed" = "$(printf '%s\n' "$@" | LC_ALL=C sort)" ]
   fi
@@ -352,6 +353,7 @@ complete_project() {
   project="$(new_project "$1")" && "$install" "$project" "$tag_a" >/dev/null 2>&1 || return 1
   printf '# AGENTS.md\n\n## Squad\n@.agent-squad/playbook/SQUAD.md\n' > "$project/AGENTS.md"
   ln -s AGENTS.md "$project/CLAUDE.md"
+  git -C "$project" add .github/dependabot.yml || return 1
   squad="$project/.agent-squad" dev="$project/.agent-squad/worktrees/dev"
   settings="$project/.claude/settings.local.json" hooks="$project/.git/hooks"
 }
@@ -442,7 +444,8 @@ JSON
   check "nor the Squad section's text" lacks "$out" "The squad section this test expects, first line."
   check "and ends with the next steps, the project's name in the sessions' names" \
     ends_with_next_steps "$out" project
-  check "--check after a fresh install fails only on what is left by hand, AGENTS.md" check_reports "$item_import"
+  check "--check after a fresh install fails only on what is left by hand, AGENTS.md and Dependabot's configuration to commit" \
+    check_reports "$item_import" "$item_dependabot"
 
   # 2. The project's local settings are kept; only the squad's entries change.
   check "settings.local.json keeps the project's permissions" \
@@ -642,6 +645,7 @@ JSON
   #     each item broken on purpose; each breakage is undone before the next.
   printf '# AGENTS.md\n\n## Squad\n@.agent-squad/playbook/SQUAD.md\n' > "$project/AGENTS.md"
   ln -s AGENTS.md "$project/CLAUDE.md"
+  git -C "$project" add .github/dependabot.yml && git -C "$project" commit -qm "Dependabot" || exit 2
   before="$(project_state "$project")$(cat "$squad/install.log")"
   check "--check passes on a complete installation, every item ok" check_reports
   check "and changes nothing, the install log included" \
@@ -657,6 +661,17 @@ JSON
   check "which ends the output, with an item or nothing" \
     bash -c 'tail -n 1 <<<"$1" | grep -qE "^  ([0-9]+\. |nothing$)"' _ "$out"
   check "and shows no next steps" lacks "$out" "Next steps:"
+  dependabot_item="Add the project's ecosystems to .github/dependabot.yml, which the installer created with github-actions alone, and turn on Dependabot's alerts and security updates on GitHub, as BOOTSTRAP.md row 9c says"
+  check "and, Dependabot's configuration being the project's already, no item for it" lacks "$out" "$dependabot_item"
+
+  # 14c. A run that creates Dependabot's configuration in a project already set up, as the upgrade
+  #      that brings it does, lists what is left of it for the CTO (agent-squad #617).
+  git -C "$project" rm -q .github/dependabot.yml && git -C "$project" commit -qm "no Dependabot" || exit 2
+  out="$("$squad/playbook/scripts/squad-install.sh" --source "$lab/vb" "$project" "$tag_b" 2>&1)"
+  check "a run that creates Dependabot's configuration lists the ecosystems and GitHub's settings for the CTO" \
+    contains "$out" ". $dependabot_item"
+  check "and the file among those to commit" \
+    bash -c 'grep -E "^  [0-9]+\. Commit these files" <<<"$1" | grep -qF ".github/dependabot.yml"' _ "$out"
 }
 
 # Cases 7c to 7f: an upgrade without a reader, and the commands and .gitignore rewritten.
@@ -1262,7 +1277,8 @@ cases_default_branch() {
     shift
     check_reports "$@"
   }
-  check "and --check passes every item" reports_on "$lab/on-trunk"
+  git -C "$lab/on-trunk" add .github/dependabot.yml || exit 2
+  check "and --check passes every item, Dependabot's configuration once tracked" reports_on "$lab/on-trunk"
   echo "a change" >> "$lab/on-trunk/.agent-squad/worktrees/dev/.agent-squad-checks"
   git -C "$lab/on-trunk/.agent-squad/worktrees/dev" commit -qam "a change"
   errors="$(git -C "$lab/on-trunk/.agent-squad/worktrees/dev" push -q origin HEAD:refs/heads/trunk 2>&1)"
@@ -1477,6 +1493,25 @@ cases_failure_paths() {
   git -C "$target" rm -q --cached .agent-squad-checks
   check "an untracked list of checks fails the list item" check_reason "$item_list" ".agent-squad-checks is not tracked"
   git -C "$target" add .agent-squad-checks
+  # Dependabot's configuration (agent-squad #617), which the install created: untracked, it fails
+  # its item; under GitHub's other name and tracked, it passes, and an install creates no second
+  # one; gone, the item says to install again, which creates it.
+  check "an untracked Dependabot configuration fails its item, saying to commit it" \
+    check_reason "$item_dependabot" ".github/dependabot.yml is not tracked; commit it through a PR"
+  mv "$target/.github/dependabot.yml" "$target/.github/dependabot.yaml" && git -C "$target" add .github/dependabot.yaml
+  check "one tracked as .github/dependabot.yaml passes it" \
+    bash -c '"$1" --check "$2" 2>&1 | grep -qxF "check: ok      $3"' _ "$install" "$target" "$item_dependabot"
+  out="$("$install" "$target" "$tag_a" 2>&1)"
+  check "and an install keeps it, creating no .github/dependabot.yml beside it" \
+    bash -c '[ ! -e "$1/.github/dependabot.yml" ] && grep "^install: templates " <<<"$2" | grep -qF "kept " \
+      && grep "^install: templates " <<<"$2" | grep -qF ".github/dependabot.yaml"' _ "$target" "$out"
+  git -C "$target" rm -q --cached .github/dependabot.yaml && rm "$target/.github/dependabot.yaml"
+  check "with no configuration, the item fails, saying to install again" \
+    check_reason "$item_dependabot" "there is no .github/dependabot.yml; install again, which creates it from the squad's template"
+  out="$("$install" "$target" "$tag_a" 2>&1)"
+  check "which creates it from the playbook" \
+    cmp -s "$target/.agent-squad/playbook/.github/dependabot.yml" "$target/.github/dependabot.yml"
+  git -C "$target" add .github/dependabot.yml
   check "a gate check that cannot make its sandbox says so" \
     env TMPDIR="$lab/no-such-tmp" bash -c "$(declare -f check_reason); install=\"\$1\" project=\"\$2\"; check_reason \"\$3\" \"\$4\"" _ \
     "$install" "$target" "$item_gate" "cannot create a temporary directory"
@@ -1993,7 +2028,7 @@ cases_uninstall() {
   # `outside_squad <project>` lists its files as tree_state does, but for the squad's directory,
   # the settings, which installs rewrite as jq prints JSON, and the tracked files the squad adds.
   outside_squad() {
-    tree_state "$1" | grep -vE ' \./(\.agent-squad/|\.claude/settings\.local\.json$|\.gitignore$|\.github/ISSUE_TEMPLATE/task\.md$)'
+    tree_state "$1" | grep -vE ' \./(\.agent-squad/|\.claude/settings\.local\.json$|\.gitignore$|\.github/ISSUE_TEMPLATE/task\.md$|\.github/dependabot\.yml$)'
   }
   files_before="$(outside_squad "$target")" hooks_before="$(tree_state "$target/.git/hooks")"
   settings_before="$(jq -S . "$target/.claude/settings.local.json")"
@@ -2033,9 +2068,10 @@ cases_uninstall() {
   check "and of .agent-squad/ only the records" \
     [ "$(find "$target/.agent-squad" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort | tr '\n' ' ')" = "evidence handoff tokens.tsv " ]
   # The project's own settings stay, so the line that ignores them is kept (agent-squad #291).
-  check "and it lists the tracked files for the CTO: .gitignore's lines but the settings', and the squad's issue template, not the project's own" \
+  check "and it lists the tracked files for the CTO: .gitignore's lines but the settings', and the squad's issue template and Dependabot configuration, not the project's own PR template" \
     bash -c 'grep -qF ".gitignore'"'"'s lines .agent-squad/, .claude/commands/squad-*.md; keep .agent-squad/ while the records stay there; keep .claude/settings.local.json'"'"'s line, since the project'"'"'s own settings stay" <<<"$1" \
-      && grep -qF ".github/ISSUE_TEMPLATE/task.md, the squad'"'"'s template" <<<"$1" && ! grep -qF PULL_REQUEST_TEMPLATE <<<"$1"' _ "$out"
+      && grep -qF ".github/ISSUE_TEMPLATE/task.md, the squad'"'"'s template" <<<"$1" && ! grep -qF PULL_REQUEST_TEMPLATE <<<"$1" \
+      && grep -qF ".github/dependabot.yml, the squad'"'"'s template" <<<"$1"' _ "$out"
   check "and the Squad section of AGENTS.md, which imports the charter" \
     contains "$out" "the Squad section of AGENTS.md, which imports the charter"
   check "and leaves no copy of itself behind" [ -z "$(ls -A "$lab/tmp-u")" ]
@@ -2052,7 +2088,7 @@ cases_uninstall() {
   #     run finds nothing of the squad's, and nothing left for the CTO.
   sed -i.bak -e '/^\.agent-squad\/$/d' -e '/^\.claude\/commands\/squad-\*\.md$/d' "$target/.gitignore" && rm -f "$target/.gitignore.bak"
   sed -i.bak '/^@\.agent-squad\/playbook\/SQUAD\.md$/d' "$target/AGENTS.md" && rm -f "$target/AGENTS.md.bak"
-  rm -f "$target/.github/ISSUE_TEMPLATE/task.md" "$target/.agent-squad-checks"
+  rm -f "$target/.github/ISSUE_TEMPLATE/task.md" "$target/.github/dependabot.yml" "$target/.agent-squad-checks"
   out="$(TMPDIR="$lab/tmp-u" "$lab/uninstall-copy.sh" "$target" 2>&1)"
   code=$?
   check "after the CTO's PR, a run exits 0, finds nothing of the squad's, and leaves nothing for the CTO" \

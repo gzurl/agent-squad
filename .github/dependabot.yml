@@ -1,0 +1,17 @@
+# Dependabot, which installing the squad turns on (BOOTSTRAP.md row 9c). Once a week it looks for
+# new versions of the dependencies of each ecosystem below. It groups an ecosystem's minor and patch
+# updates into one pull request, and opens one pull request per major update. The CTO decides on
+# each pull request before anyone works on it (SQUAD.md §3).
+#
+# To add an ecosystem, copy the github-actions entry and set package-ecosystem (npm, pip, uv, gomod,
+# cargo, bundler, maven, gradle, docker, ...) and directory, the folder that holds its manifest.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]

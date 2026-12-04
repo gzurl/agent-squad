@@ -204,6 +204,25 @@ hooks_path_settings() {
 lists_a_command() {
   awk '{ sub(/\r$/, ""); sub(/^[[:space:]]+/, "") } $0 != "" && !/^#/ { found = 1 } END { exit !found }' "$1" 2>/dev/null
 }
+# `dependabot_config` prints the path of the project's Dependabot configuration, under the first of
+# the two names GitHub reads that exists, and fails when it has neither (agent-squad #617).
+dependabot_config() {
+  local name
+  for name in .github/dependabot.yml .github/dependabot.yaml; do
+    [ -e "$project/$name" ] && { echo "$name"; return 0; }
+  done
+  return 1
+}
+# `own_copy <template>` prints the path of the project's own copy of a GitHub template, and fails
+# when it has none: for Dependabot's configuration, under either name, so that a project that spells
+# it .yaml gets no second one.
+own_copy() {
+  if [ "$1" = .github/dependabot.yml ]; then
+    dependabot_config
+  else
+    [ -e "$project/$1" ] && echo "$1"
+  fi
+}
 # `imports <file> <path>` passes when the file imports @<path> where Claude Code evaluates an
 # import: a whole line at the margin (trailing blanks allowed), outside fenced code blocks and HTML
 # comments. Indented, inline or commented out, it imports nothing. The line is compared byte for
@@ -712,6 +731,16 @@ check_installation() {
     || why="core.sshCommand is not set, so a push whose checks take minutes can lose its connection; install again, which sets it"
   verdict "core.sshCommand keeps a push's ssh connection alive, or the project's own ssh is used" "$why"
 
+  # 16. Dependabot's configuration is part of the project (agent-squad #617), under either name
+  #     GitHub reads.
+  why=""
+  if ! dependabot="$(dependabot_config)"; then
+    why="there is no .github/dependabot.yml; install again, which creates it from the squad's template"
+  elif ! git -C "$project" ls-files --error-unmatch "$dependabot" >/dev/null 2>&1; then
+    why="$dependabot is not tracked; commit it through a PR"
+  fi
+  verdict "Dependabot's configuration exists and is tracked" "$why"
+
   [ "$failed_items" -eq 0 ]
 }
 
@@ -796,10 +825,10 @@ previous="none"
 # The GitHub templates that the project keeps as its own (section 5) and that this release changes,
 # the playbook's copy compared before the new one replaces it: the By hand list names each, for the
 # CTO to bring the change in by hand (agent-squad #512).
-github_templates=(.github/ISSUE_TEMPLATE/task.md .github/PULL_REQUEST_TEMPLATE.md)
+github_templates=(.github/ISSUE_TEMPLATE/task.md .github/PULL_REQUEST_TEMPLATE.md .github/dependabot.yml)
 changed_templates=()
 for template in "${github_templates[@]}"; do
-  if [ -e "$project/$template" ] && [ -f "$playbook/$template" ] && [ -f "$staging/$template" ] \
+  if own_copy "$template" >/dev/null && [ -f "$playbook/$template" ] && [ -f "$staging/$template" ] \
     && ! cmp -s "$playbook/$template" "$staging/$template"; then
     changed_templates+=("$template")
   fi
@@ -1110,15 +1139,16 @@ fi
 # 5. GitHub templates, created from the playbook only when the project has none; the project owns
 #    them afterwards.
 #    What was created and what was kept are said in one line (agent-squad #262).
-created=() kept=()
+created=() kept=() dependabot_created=0
 for template in "${github_templates[@]}"; do
-  if [ -e "$project/$template" ]; then
-    kept+=("$template")
+  if own="$(own_copy "$template")"; then
+    kept+=("$own")
   elif [ ! -f "$playbook/$template" ]; then
     say templates "$template is not in the playbook, skipped"
   else
     mkdir -p "$(dirname "$project/$template")" && cp "$playbook/$template" "$project/$template"
     created+=("$template")
+    [ "$template" != .github/dependabot.yml ] || dependabot_created=1
   fi
 done
 if [ "${#created[@]}" -gt 0 ] && [ "${#kept[@]}" -gt 0 ]; then
@@ -1199,6 +1229,11 @@ if [ "$set_up" -eq 1 ]; then
   if ! lists_a_command "$project/.agent-squad-checks"; then
     item "Write .agent-squad-checks: the commands the project's CI runs, one per line; until it lists one the gate refuses every push"
   fi
+  # Dependabot, which this run turned on in the project's files: GitHub's side and the project's
+  # ecosystems are the CTO's (agent-squad #617).
+  if [ "$dependabot_created" -eq 1 ]; then
+    item "Add the project's ecosystems to .github/dependabot.yml, which the installer created with github-actions alone, and turn on Dependabot's alerts and security updates on GitHub, as BOOTSTRAP.md row 9c says"
+  fi
   # Each template the project keeps that this release changes, with a command that shows the change,
   # from the main checkout: the run that installs the release names it (agent-squad #512).
   for template in ${changed_templates[@]+"${changed_templates[@]}"}; do
@@ -1207,7 +1242,7 @@ if [ "$set_up" -eq 1 ]; then
   # The squad's files that belong in git, as git sees them now: whichever run wrote them, they are
   # left to commit until a PR takes them.
   uncommitted="$(git -C "$project" status --porcelain --untracked-files=all -- .gitignore \
-    "${github_templates[@]}" | cut -c4- | LC_ALL=C sort \
+    "${github_templates[@]}" .github/dependabot.yaml | cut -c4- | LC_ALL=C sort \
     | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')"
   if [ -n "$uncommitted" ]; then
     item "Commit these files, which the squad writes and git shows as not committed, through a PR: $uncommitted"

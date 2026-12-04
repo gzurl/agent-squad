@@ -145,7 +145,7 @@ if [ -f "$project/.gitignore" ]; then
     grep -qxF -- "$rule" "$project/.gitignore" && squad_rules+=("$rule")
   done
 fi
-for template in .github/ISSUE_TEMPLATE/task.md .github/PULL_REQUEST_TEMPLATE.md; do
+for template in .github/ISSUE_TEMPLATE/task.md .github/PULL_REQUEST_TEMPLATE.md .github/dependabot.yml; do
   if [ -f "$project/$template" ] && [ -f "$playbook/$template" ] && cmp -s "$project/$template" "$playbook/$template"; then
     left_for_cto+=("$template, the squad's template")
   fi
