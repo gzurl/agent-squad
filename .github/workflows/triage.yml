@@ -1,19 +1,26 @@
 name: Triage
 
-# An issue or a pull request that an account outside the squad opens gets 📥 needs-triage, so that
-# it shows at once as waiting for the CTO's triage (agent-squad #281; SQUAD.md §3). The author
-# decides: an account is inside only when GitHub reports it as the repository's owner, a member of
-# the organization that owns it, or a collaborator, as the merge gate counts them.
+# What an account outside the squad opens gets 📥 needs-triage, so that it shows as waiting for the
+# CTO's triage (agent-squad #281; SQUAD.md §3). The author decides: an account is inside only when
+# GitHub reports it as the repository's owner, a member of the organization that owns it, or a
+# collaborator, as the merge gate counts them.
+# - An issue gets it when it is opened.
+# - A pull request gets it from a run once a day, or one started by hand (agent-squad #623): GitHub
+#   blocks pull_request_target, which a pull request's opening would start, in a public repository
+#   since 2026-12-02. The run labels each open pull request from outside that carries neither an
+#   owner label nor 📥 needs-triage, but for Dependabot's, which wait for the CTO's decision rather
+#   than a triage (agent-squad #616).
 #
-# pull_request_target runs with write access even for a pull request from a fork, so three rules
-# keep it safe, and scripts/check-triage.sh pins each one: no step checks out any code; no command
-# is given the title or the body of what was opened, only its number and its author's association,
-# through the environment; and the token may write issues and pull requests, nothing else.
+# Three rules keep it safe, and scripts/check-triage.sh pins each one: no step checks out any code;
+# no command is given the title or the body of what was opened, only numbers, read through the
+# environment or picked by jq out of GitHub's answer; and the token may write issues and pull
+# requests, nothing else.
 on:
   issues:
     types: [opened]
-  pull_request_target:
-    types: [opened]
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
 
 permissions:
   issues: write
@@ -21,14 +28,15 @@ permissions:
 
 jobs:
   label:
+    if: ${{ github.event_name == 'issues' }}
     runs-on: ubuntu-latest
     steps:
-      - name: An outside author's issue or pull request gets 📥 needs-triage
+      - name: An outside author's issue gets 📥 needs-triage
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
-          ASSOCIATION: ${{ github.event.issue.author_association || github.event.pull_request.author_association }}
+          NUMBER: ${{ github.event.issue.number }}
+          ASSOCIATION: ${{ github.event.issue.author_association }}
         run: |
           [[ "$NUMBER" =~ ^[0-9]+$ ]] || { echo "not a number: $NUMBER" >&2; exit 1; }
           case "$ASSOCIATION" in
@@ -38,3 +46,23 @@ jobs:
               gh api --method POST "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=📥 needs-triage" >/dev/null
               echo "#$NUMBER: its author is outside the squad ($ASSOCIATION); labelled 📥 needs-triage" ;;
           esac
+  pulls:
+    if: ${{ github.event_name != 'issues' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Each untriaged pull request from outside, Dependabot's aside, gets 📥 needs-triage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # The numbers alone of the open pull requests to label, picked by jq inside gh.
+          numbers="$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" --jq '.[]
+            | select(.author_association | IN("OWNER", "MEMBER", "COLLABORATOR") | not)
+            | select(.user.login != "dependabot[bot]")
+            | select(any(.labels[].name; endswith("needs-triage") or test("owner:(cto|dev|qa)$")) | not)
+            | .number')" || { echo "cannot read the open pull requests" >&2; exit 1; }
+          for number in $numbers; do
+            [[ "$number" =~ ^[0-9]+$ ]] || { echo "not a number: $number" >&2; exit 1; }
+            gh api --method POST "repos/$REPO/issues/$number/labels" -f "labels[]=📥 needs-triage" >/dev/null
+            echo "PR #$number: its author is outside the squad; labelled 📥 needs-triage"
+          done
