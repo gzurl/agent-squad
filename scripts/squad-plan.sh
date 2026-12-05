@@ -38,15 +38,19 @@
 # other plan: every table is still written, and the run ends with exit status 1. A write that
 # GitHub refuses because a run at the same time made it first (an add of an issue already under the
 # plan issue, a remove of one already gone from it) is done, and the line leaves it out
-# (agent-squad #562).
+# (agent-squad #562). The plan issue is itself in its milestone, so a listing of the milestone
+# without it is one GitHub has not caught up on, as it may be for a moment after the milestone
+# changes: that plan gets no table, and nothing of it is written, neither its table nor its
+# sub-issues, which such a listing would all remove (agent-squad #634).
 #
 # Usage: squad-plan.sh [--update]
 # Output: each table, in Markdown, a blank line between two; with --update, after each table, one
 #   line: "plan: #371 updated" or "plan: #371 unchanged", then what changed in its sub-issues, as
 #   "; sub-issues added: #12, #13", "; sub-issues removed: #9", "; #30 not added: GitHub allows
 #   100 sub-issues", past three issues their count, and "; #14 left under its parent #20" for an
-#   issue with another parent. A plan issue with no milestone gets one line that says so, and with
-#   no open plan issue, one line says so, and nothing else.
+#   issue with another parent. A plan issue with no milestone gets one line that says so, and so
+#   does one whose milestone GitHub lists without it, in place of its table; with no open plan
+#   issue, one line says so, and nothing else.
 # Exit: 0 done; 1 GitHub could not be read, or a plan issue or its sub-issues could not be
 #   written, with gh's message; 2 bad usage, or not run from a checkout of a project the squad is
 #   installed in.
@@ -125,6 +129,9 @@ table() {
     | {number, id, title, state, body: (.body // "" | gsub("\r"; "")), labels: [.labels[] | {name}],
        parent: .parent_issue_url})' \
     "$work/issues.pages" > "$work/issues.json" || die "cannot read the issues of the milestone"
+  # A listing without the plan issue itself is one GitHub has not caught up on (agent-squad #634):
+  # status 3, for the caller to leave this plan as it is.
+  jq -e --argjson plan "$(jq .number <<<"$plan")" 'any(.number == $plan)' "$work/issues.json" >/dev/null || return 3
   # shellcheck disable=SC2016 # the $ are GraphQL's variables
   gh api graphql --paginate --slurp -F owner="${repo%%/*}" -F name="${repo#*/}" -F milestone="$number" -f query='
     query($owner: String!, $name: String!, $milestone: Int!, $endCursor: String) {
@@ -442,7 +449,13 @@ while IFS= read -r plan; do
     echo "plan: #$(jq -r .number <<<"$plan") is a plan issue with no milestone, so it has no table"
     continue
   fi
-  text="$(table "$plan")" || exit 1
+  text="$(table "$plan")"
+  status=$?
+  if [ "$status" -eq 3 ]; then
+    echo "plan: #$(jq -r .number <<<"$plan") left as it is: GitHub listed its milestone without the plan issue itself, as it may for a moment after the milestone changes; the next run reads it again"
+    continue
+  fi
+  [ "$status" -eq 0 ] || exit 1
   echo "$text"
   if $update; then
     written="$(rewrite "$plan" "$text")" || exit 1
