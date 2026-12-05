@@ -531,7 +531,9 @@ installer adds `.github/dependabot.yml`, which checks once a week, groups the mi
 updates of each ecosystem into one pull request and opens one per major update. The CTO adds your
 project's ecosystems to it, and turns on Dependabot's alerts and security updates on GitHub.
 
-Dependabot's pull requests come from outside the squad, so nobody checks them out or runs them.
+Dependabot's pull requests come from outside the squad, so nothing of theirs runs on your machine:
+nobody checks them out, and a project whose CI can run there, as a self-hosted runner, keeps their
+CI off it, since GitHub starts that CI by itself.
 The CTO decides on each: it reads the release notes of every version the update spans, and accepts
 or declines a patch or minor update. A major update, or any other that may break something, comes
 to you, labelled `needs-ceo`. DEV brings an accepted update into a pull request of its own, which
