@@ -107,10 +107,13 @@ case "$endpoint" in
       "$W/issues.json")" ;;
   "repos/o/r/issues?milestone="*"&state=all&per_page=100")
     milestone="${endpoint#repos/o/r/issues?milestone=}"
+    # STUB_EMPTY_MILESTONE=<number> lists that milestone as empty, as GitHub may for a moment after
+    # it changes (agent-squad #634).
+    if [ "${STUB_EMPTY_MILESTONE:-}" = "${milestone%%&*}" ]; then json='[]'; else
     json="$(jq --argjson m "${milestone%%&*}" 'map(select(.milestone == $m)
       | .parent_issue_url = (if .parent | type == "string" then .parent
           elif .parent then "https://api.github.com/repos/o/r/issues/\(.parent)" else null end)
-      | del(.closer, .commit, .milestone, .parent))' "$W/issues.json")" ;;
+      | del(.closer, .commit, .milestone, .parent))' "$W/issues.json")"; fi ;;
   # The sub-issues (agent-squad #391): an issue's are those whose parent it is, of any repository.
   # Adding one that already has a parent fails, as GitHub refuses a second parent, and so does
   # adding a 101st, past GitHub's limit; removing one that is not there fails too. Both take the
@@ -808,6 +811,27 @@ run --update
 table="$(grep -vF 'plan: #10' <<<"$out")"
 check "and rewritten again, it ends as it did" \
   bash -c '[ "$1" -eq 1 ] && [ "$2" = "$3" ]' _ "$(edits)" "$(body_json)" "$(expected $'\n')"
+
+# 7c. A listing of the milestone that GitHub has not caught up on (agent-squad #634): empty, so
+#     without the plan issue itself, as right after the milestone was renamed. The plan, its table
+#     written and its sub-issues in step, is left as it is, and its line says why, with --update
+#     or without; a run once the listing is back writes nothing either, as nothing changed.
+world
+issue 1 open "First" "👨🏼‍💻 owner:dev"
+issue 2 open "Second" "👨🏼‍💻 owner:dev"
+plan_issue 10
+run --update
+body="$(body_json)" before="$(jq -c '[.[] | {number, parent}]' "$W/issues.json")"
+left="plan: #10 left as it is: GitHub listed its milestone without the plan issue itself, as it may for a moment after the milestone changes; the next run reads it again"
+STUB_EMPTY_MILESTONE=40 run --update
+check "a listing of the milestone without its plan issue writes neither its table nor its sub-issues, and the line says why" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ] && [ "$3" -eq 0 ] && [ "$4" = "$5" ] && [ "$6" = "$7" ] && [ "$8" = "$9" ]' _ \
+  "$code" "$(edits)" "$(adoptions)" "$out" "$left" "$(body_json)" "$body" "$(jq -c '[.[] | {number, parent}]' "$W/issues.json")" "$before"
+STUB_EMPTY_MILESTONE=40 run
+check "and without --update, the same line in place of the table" bash -c '[ "$1" -eq 0 ] && [ "$2" = "$3" ]' _ "$code" "$out" "$left"
+run --update
+check "once the listing is back, the plan is as it was: nothing to write" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ] && [ "$3" -eq 0 ] && [ "$(tail -1 <<<"$4")" = "plan: #10 unchanged" ]' _ "$code" "$(edits)" "$(adoptions)" "$out"
 
 # 8. Two plan issues, in a repository that tracks SQUAD.md: v55's, with the release's own steps, and a
 #    phase's, whose milestone names no version, with the plan's step alone. Each gets its own
