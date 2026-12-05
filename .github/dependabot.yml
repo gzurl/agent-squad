@@ -5,6 +5,15 @@
 #
 # To add an ecosystem, copy the github-actions entry and set package-ecosystem (npm, pip, uv, gomod,
 # cargo, bundler, maven, gradle, docker, ...) and directory, the folder that holds its manifest.
+#
+# A dependency the project keeps on one of its release lines, such as a long-term support or a
+# stable line, gets an ignore rule under its ecosystem's entry, with its reason beside it, rather
+# than an @dependabot ignore comment, which the repository does not show (SQUAD.md §3):
+#
+#     ignore:
+#       # <dependency> stays on its <name> line: <why>
+#       - dependency-name: "<dependency>"
+#         versions: ["<the versions of the lines it does not follow>"]
 version: 2
 updates:
   - package-ecosystem: github-actions

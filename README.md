@@ -538,7 +538,9 @@ The CTO decides on each: it reads the release notes of every version the update 
 or declines a patch or minor update. A major update, or any other that may break something, comes
 to you, labelled `needs-ceo`. DEV brings an accepted update into a pull request of its own, which
 credits Dependabot and which QA reviews like any other; a declined one is closed, and Dependabot is
-told not to propose that version again. `SQUAD.md` §3 has the rule.
+told not to propose that version again. A version that lacks a fix your current one has is
+declined whatever its number, and a dependency your project keeps on one release line gets an
+`ignore` rule, with its reason, in `.github/dependabot.yml`. `SQUAD.md` §3 has the rule.
 
 **Never run `git clean -d` with `-x` or `-X` in the main checkout.** It deletes what git ignores
 there: the playbook, the snapshots, the evidence and `.claude/settings.local.json`, and with `-ff`
