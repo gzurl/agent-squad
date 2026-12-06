@@ -1,5 +1,36 @@
 # Changelog
 
+## v82 — 2026-12-05
+- **A Dependabot pull request's CI stays off a self-hosted runner** (#630, raised by another
+  project's CTO). GitHub runs a project's workflows on a Dependabot pull request by itself, on
+  whatever runner each job names. On a self-hosted runner, the bot's new versions ran on the
+  squad's machine before the CTO had read them. §3: a project whose CI can run on a self-hosted
+  runner gives each such job `if: github.event.pull_request.user.login != 'dependabot[bot]'`, and
+  keeps Dependabot's branches out of the workflows that run on pushes. `BOOTSTRAP.md` row 9c
+  checks it, and the README says so.
+- **A Dependabot proposal that lacks a fix is declined, and a release-line policy lives in
+  `dependabot.yml`** (#633, the CEO's choice; raised by another project's CTO). Dependabot orders
+  versions by number, so a dependency that keeps several release lines at once can be offered a
+  higher number that is older. §3: the CTO checks, by release dates and security fixes, that the
+  proposed version lacks no fix the current one has, and declines it otherwise. A project that
+  follows one release line of a dependency writes that policy once in `.github/dependabot.yml`,
+  as an `ignore` rule with its reason, rather than as an `@dependabot ignore` comment, which the
+  repository does not show. The template's comment shows how, and the README says so.
+- **A plan keeps its sub-issues when GitHub lists its milestone without the plan issue** (#634,
+  found by the CTO). Right after a milestone was renamed, GitHub listed it for a moment without the
+  plan issue, and `squad-plan.sh --update` removed the plan's sub-issues. It now leaves the plan as
+  it is, and says why.
+- **Upgrading from v81:** by hand, a project whose CI can run on a self-hosted runner adds that
+  condition to each such job and keeps Dependabot's branches out of its push workflows
+  (`BOOTSTRAP.md` row 9c). A project that declined a release line with an `@dependabot ignore`
+  comment reads what Dependabot stored, writes the policy as an `ignore` rule in
+  `.github/dependabot.yml`, and clears the stored condition. Both are comment commands posted on a
+  Dependabot pull request: `@dependabot show <dependency> ignore conditions`, and
+  `@dependabot unignore <dependency>`, which closes that pull request and opens a new one with the
+  dependency's updates. The installer lists the template's new comment, to bring into the
+  project's own `.github/dependabot.yml`. §3 changes: restart the three sessions, as after any
+  upgrade, to load v82's charter (README, *Upgrade*).
+
 ## v81 — 2026-12-04
 - **Installing the squad turns Dependabot on** (#617, the CEO's choice). The installer creates
   `.github/dependabot.yml` when the project has none. With it, Dependabot checks once a week,
