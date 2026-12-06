@@ -16,18 +16,20 @@
   follows one release line of a dependency writes that policy once in `.github/dependabot.yml`,
   as an `ignore` rule with its reason, rather than as an `@dependabot ignore` comment, which the
   repository does not show. The template's comment shows how, and the README says so.
-- **A plan keeps its sub-issues when GitHub lists its milestone without them** (#634, found by the
-  CTO). Right after a milestone was renamed, GitHub listed it for a moment without the plan issue,
-  and `squad-plan.sh --update` removed the plan's sub-issues. It now leaves the plan as it is, and
-  says why.
+- **A plan keeps its sub-issues when GitHub lists its milestone without the plan issue** (#634,
+  found by the CTO). Right after a milestone was renamed, GitHub listed it for a moment without the
+  plan issue, and `squad-plan.sh --update` removed the plan's sub-issues. It now leaves the plan as
+  it is, and says why.
 - **Upgrading from v81:** by hand, a project whose CI can run on a self-hosted runner adds that
   condition to each such job and keeps Dependabot's branches out of its push workflows
   (`BOOTSTRAP.md` row 9c). A project that declined a release line with an `@dependabot ignore`
-  comment reads what Dependabot stored (`@dependabot show <dependency> ignore conditions`), writes
-  the policy as an `ignore` rule in `.github/dependabot.yml`, and clears the stored condition
-  (`@dependabot unignore <dependency>`). The installer lists the template's new comment, to bring
-  into the project's own `.github/dependabot.yml`. §3 changes: restart the three sessions, as after
-  any upgrade, to load v82's charter (README, *Upgrade*).
+  comment reads what Dependabot stored, writes the policy as an `ignore` rule in
+  `.github/dependabot.yml`, and clears the stored condition. Both are comment commands posted on a
+  Dependabot pull request: `@dependabot show <dependency> ignore conditions`, and
+  `@dependabot unignore <dependency>`, which closes that pull request and opens a new one with the
+  dependency's updates. The installer lists the template's new comment, to bring into the
+  project's own `.github/dependabot.yml`. §3 changes: restart the three sessions, as after any
+  upgrade, to load v82's charter (README, *Upgrade*).
 
 ## v81 — 2026-12-04
 - **Installing the squad turns Dependabot on** (#617, the CEO's choice). The installer creates
