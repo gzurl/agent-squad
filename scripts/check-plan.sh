@@ -109,8 +109,10 @@ case "$endpoint" in
     milestone="${endpoint#repos/o/r/issues?milestone=}"
     # STUB_EMPTY_MILESTONE=<number> lists that milestone as empty, as GitHub may for a moment after
     # it changes (agent-squad #634).
+    # STUB_HIDE=<number> leaves that issue out of the listing, as GitHub may for a moment after it
+    # joins the milestone, though it reports it there when read on its own (agent-squad #638).
     if [ "${STUB_EMPTY_MILESTONE:-}" = "${milestone%%&*}" ]; then json='[]'; else
-    json="$(jq --argjson m "${milestone%%&*}" 'map(select(.milestone == $m)
+    json="$(jq --argjson m "${milestone%%&*}" --argjson hide "${STUB_HIDE:-0}" 'map(select(.milestone == $m and .number != $hide)
       | .parent_issue_url = (if .parent | type == "string" then .parent
           elif .parent then "https://api.github.com/repos/o/r/issues/\(.parent)" else null end)
       | del(.closer, .commit, .milestone, .parent))' "$W/issues.json")"; fi ;;
@@ -155,6 +157,14 @@ case "$endpoint" in
   "repos/o/r/actions/runs?head_sha="*"&branch="*"&per_page=100")
     runs="${endpoint#repos/o/r/actions/runs?head_sha=}" runs="${runs%&per_page=100}"
     json="$(cat "$W/runs-${runs/&branch=/@}.json" 2>/dev/null || echo '{"workflow_runs": []}')" ;;
+  # An issue read on its own, with its milestone (agent-squad #638).
+  repos/o/r/issues/*)
+    n="${endpoint#repos/o/r/issues/}"
+    [[ "$n" =~ ^[0-9]+$ ]] || exit 1
+    json="$(jq --argjson n "$n" '.[] | select(.number == $n and (.repository_url | endswith("/repos/o/r")))
+      | .milestone = (if .milestone then {number: .milestone} else null end)
+      | del(.closer, .commit, .parent)' "$W/issues.json")"
+    [ -n "$json" ] || { echo "HTTP 404: Not Found" >&2; exit 1; } ;;
   *) exit 1 ;;
 esac
 ! $slurp || json="[$json]"
@@ -832,6 +842,23 @@ check "and without --update, the same line in place of the table" bash -c '[ "$1
 run --update
 check "once the listing is back, the plan is as it was: nothing to write" \
   bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ] && [ "$3" -eq 0 ] && [ "$(tail -1 <<<"$4")" = "plan: #10 unchanged" ]' _ "$code" "$(edits)" "$(adoptions)" "$out"
+#     A listing that holds the plan issue but lacks a sub-issue, #2, which GitHub still has in the
+#     milestone when it is read on its own (agent-squad #638): with --update, the table is printed,
+#     nothing of the plan is written, and the line names #2. Once #2 has left the milestone, it is
+#     removed from the sub-issues, as before.
+lagged="plan: #10 left as it is: GitHub listed its milestone without #2, which it still has there when read on its own; the next run reads it again"
+STUB_HIDE=2 run --update
+check "a listing without a sub-issue that GitHub still has in the milestone writes nothing, and the line names it" \
+  bash -c '[ "$1" -eq 0 ] && [ "$2" -eq 0 ] && [ "$3" -eq 0 ] && [ "$(tail -1 <<<"$4")" = "$5" ] && [ "$6" = "$7" ] && [ "$8" = "$9" ]' _ \
+  "$code" "$(edits)" "$(adoptions)" "$out" "$lagged" "$(body_json)" "$body" "$(jq -c '[.[] | {number, parent}]' "$W/issues.json")" "$before"
+STUB_HIDE=2 STUB_FAIL=repos/o/r/issues/2 run --update
+check "and when GitHub cannot read it on its own: exit 1, saying so, and nothing written" \
+  bash -c '[ "$1" -eq 1 ] && [ "$2" -eq 0 ] && [ "$3" -eq 0 ] && [ "$(tail -1 <<<"$4")" = "plan: cannot read #2, as gh says above" ]' _ \
+  "$code" "$(edits)" "$(adoptions)" "$out"
+set_issue 2 '.milestone = 42'
+STUB_HIDE=2 run --update
+check "and once it has left the milestone, it is removed from the sub-issues" \
+  bash -c '[ "$1" -eq 0 ] && [ "$(tail -1 <<<"$2")" = "plan: #10 updated; sub-issues removed: #2" ]' _ "$code" "$out"
 
 # 8. Two plan issues, in a repository that tracks SQUAD.md: v55's, with the release's own steps, and a
 #    phase's, whose milestone names no version, with the plan's step alone. Each gets its own

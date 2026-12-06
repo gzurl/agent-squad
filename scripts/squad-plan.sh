@@ -41,7 +41,10 @@
 # (agent-squad #562). The plan issue is itself in its milestone, so a listing of the milestone
 # without it is one GitHub has not caught up on, as it may be for a moment after the milestone
 # changes: that plan gets no table, and nothing of it is written, neither its table nor its
-# sub-issues, which such a listing would all remove (agent-squad #634).
+# sub-issues, which such a listing would all remove (agent-squad #634). So too, with --update, when
+# the listing lacks a sub-issue that GitHub, reading it on its own, still has in the milestone: the
+# table is printed, but nothing of that plan is written, and its line names the issue (agent-squad
+# #638). A sub-issue that left the milestone is removed, as above.
 #
 # Usage: squad-plan.sh [--update]
 # Output: each table, in Markdown, a blank line between two; with --update, after each table, one
@@ -49,7 +52,8 @@
 #   "; sub-issues added: #12, #13", "; sub-issues removed: #9", "; #30 not added: GitHub allows
 #   100 sub-issues", past three issues their count, and "; #14 left under its parent #20" for an
 #   issue with another parent. A plan issue with no milestone gets one line that says so, and so
-#   does one whose milestone GitHub lists without it, in place of its table; with no open plan
+#   does one whose milestone GitHub lists without it, in place of its table, and with --update, one
+#   whose listing lacks a sub-issue still in the milestone, after its table; with no open plan
 #   issue, one line says so, and nothing else.
 # Exit: 0 done; 1 GitHub could not be read, or a plan issue or its sub-issues could not be
 #   written, with gh's message; 2 bad usage, or not run from a checkout of a project the squad is
@@ -386,6 +390,25 @@ sub_issue_now() {
   jq -r --argjson id "$2" 'if add // [] | any(.id == $id) then "yes" else "no" end' "$work/now.pages"
 }
 
+# `lagging <plan issue>` prints the plan issue's sub-issues of this repository that the milestone's
+# listing, as table() last read it, leaves out while GitHub, reading each on its own, still has
+# them in the milestone: a listing that has not caught up (agent-squad #638). A sub-issue that left
+# the milestone prints nothing, and adopt() removes it. Sub-issues that cannot be read print
+# nothing either: adopt() reads them again, says so, and writes none. An issue that cannot be read
+# on its own stops the run, as the table's other reads do.
+lagging() {
+  local number milestone sub
+  number="$(jq -r .number <<<"$1")" milestone="$(jq -r .milestone.number <<<"$1")"
+  gh api --paginate --slurp "repos/$repo/issues/$number/sub_issues?per_page=100" </dev/null > "$work/lag.pages" 2>/dev/null \
+    || return 0
+  for sub in $(jq -r --arg repo "$repo" --slurpfile listed "$work/issues.json" 'add // [] | .[]
+      | select((.repository_url // "") | endswith("/repos/" + $repo)) | select(.id | IN($listed[0][].id) | not) | .number' \
+      "$work/lag.pages"); do
+    gh api "repos/$repo/issues/$sub" </dev/null > "$work/lag.json" || die "cannot read #$sub, as gh says above"
+    if jq -e --argjson milestone "$milestone" '.milestone.number == $milestone' "$work/lag.json" >/dev/null; then echo "#$sub"; fi
+  done
+}
+
 # `adopt <plan issue>` makes the plan issue's sub-issues its milestone's issues, as table() last
 # read them (agent-squad #391), and says what changed, as the end of the plan issue's line: the
 # issues it added, the sub-issues it removed, the issues GitHub's limit keeps out, and each issue
@@ -458,6 +481,11 @@ while IFS= read -r plan; do
   [ "$status" -eq 0 ] || exit 1
   echo "$text"
   if $update; then
+    lagged="$(lagging "$plan")" || exit 1
+    if [ -n "$lagged" ]; then
+      echo "plan: #$(jq -r .number <<<"$plan") left as it is: GitHub listed its milestone without $(paste -sd, - <<<"$lagged" | sed 's/,/, /g'), which it still has there when read on its own; the next run reads it again"
+      continue
+    fi
     written="$(rewrite "$plan" "$text")" || exit 1
     related="$(adopt "$plan")" || failed=true
     echo "plan: #$(jq -r .number <<<"$plan") $written$related"
