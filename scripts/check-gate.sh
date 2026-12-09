@@ -1073,7 +1073,7 @@ pushed() {
   rm -f "$s18/ran"
   out18="$(git -C "$w18" push -q origin "HEAD:refs/heads/$2" 2>&1)"
   code=$?
-  ran="$(tr '\n' ' ' < "$s18/ran" 2>/dev/null)"
+  ran="$(tr '\n' ' ' 2>/dev/null < "$s18/ran")"
   if [ "$code" -eq 0 ] && [ "$ran" = "$3" ]; then pass "$1"; else fail "$1: exit $code, ran '$ran', said: $out18"; fi
 }
 #     Only documentation, a file under docs/ that is no .md among it: the docs check is skipped, and
@@ -1144,7 +1144,7 @@ else
   fail "a push to main: exit $code, ran '$(tr '\n' ' ' < "$s18/ran" 2>/dev/null)', said: $out18"
 fi
 #     A base this clone does not have, as when main moved on since its last fetch: every check runs.
-git clone -q "$s18/remote.git" "$s18/other" && git -C "$s18/other" config user.email o@example.com \
+git clone -q -b main "$s18/remote.git" "$s18/other" && git -C "$s18/other" config user.email o@example.com \
   && git -C "$s18/other" config user.name Other && echo moved >> "$s18/other/README.md" \
   && git -C "$s18/other" commit -qam "main moves on" && git -C "$s18/other" push -q --no-verify origin HEAD:refs/heads/main || exit 2
 git -C "$w18" checkout -q -b b7 b1
@@ -1155,9 +1155,27 @@ if grep -qF "pre-push: every check runs, as the list declares paths but this clo
 else
   fail "the unknown base was not said: $out18"
 fi
+#     A branch that shares no history with main or a release branch has no base: every check runs.
+git -C "$w18" fetch -q origin
+git -C "$w18" checkout -q --orphan b11 origin/main
+commit "$w18" "a history of its own" >/dev/null
+pushed "a branch with no base among the remote's held branches runs every check" b11 "docs always code "
+if grep -qF "pre-push: every check runs, as the list declares paths but no branch of origin that only a PR changes is a base it can tell" <<<"$out18"; then
+  pass "and says why"
+else
+  fail "the missing base was not said: $out18"
+fi
+#     A list whose every check the push leaves out runs none, and the push goes through.
+git -C "$w18" checkout -q -b b12 origin/main
+printf '%s\n' './rec.sh one  # squad-checks: unaffected by docs/' './rec.sh two # squad-checks: unaffected by *.md' \
+  > "$w18/.agent-squad-checks" && commit "$w18" "two checks that documentation leaves out" >/dev/null
+SQUAD_MAIN_EXCEPTION='#1' git -C "$w18" push -q origin HEAD:refs/heads/main 2>/dev/null || exit 2
+git -C "$w18" fetch -q origin
+echo more >> "$w18/docs/guide.md" && commit "$w18" "docs alone" >/dev/null
+pushed "a push that every check's paths hold runs none, and goes through" b13 ""
 #     A release that does not know declarations, which runs each line with bash -c, runs the check.
 rm -f "$s18/ran"
-(cd "$w18" && bash -c "$(head -n 1 .agent-squad-checks)")
+(cd "$w18" && bash -c './rec.sh docs  # squad-checks: unaffected by docs/ *.md !docs/api/')
 if [ "$(cat "$s18/ran" 2>/dev/null)" = docs ]; then
   pass "to bash -c, as an older release or today's CI runs a line, a declaration is a comment: the check runs"
 else
