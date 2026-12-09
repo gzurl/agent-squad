@@ -12,13 +12,15 @@
 # squad-steps.jq, which the stall detector shares. Then the plan's own steps (SQUAD.md §3,
 # agent-squad #560): each checklist line of the plan issue's description, outside its markers, its
 # fenced code and its HTML comments, that starts with the role that takes it, as
-# "- [ ] CEO: read the README", is a row of that role's, done once ticked, in any repository. Where
-# the repository tracks SQUAD.md with a Version: line, as the method's own repository does, and the
-# milestone's title starts with vN, the version PR comes before them, and the tag, the Release, the
-# release's timeline posted on the plan issue (agent-squad #584) and the install here after them,
-# the tag waiting for every step to be ticked, then for main's CI on the version PR's merge to
-# pass, which its row shows until the Release is published, the Release waiting for it too
-# (agent-squad #604). While the version PR is open, its row shows it as an issue's row shows its
+# "- [ ] CEO: read the README", is a row of that role's, done once ticked, in any repository, which
+# waits for the milestone's open issues. Where the repository tracks SQUAD.md with a Version: line,
+# as the method's own repository does, and the milestone's title starts with vN, the version PR
+# comes after them, waiting for every step to be ticked, so that a change asked at a step, as at
+# the CEO's read of the README, is an issue merged before it, and the version PR stays the
+# release's last (agent-squad #649). Then the tag, the Release, the release's timeline posted on
+# the plan issue (agent-squad #584) and the install here, the tag waiting for the version PR, then
+# for main's CI on its merge to pass, which its row shows until the Release is published, the
+# Release waiting for it too (agent-squad #604). While the version PR is open, its row shows it as an issue's row shows its
 # PR: the version PR names the plan issue ("Part of #N") and closes no issue (SQUAD.md §3,
 # agent-squad #384). One that GitHub links to an issue all the same, through words
 # other than "Closes #N", still shows there, with that issue named (agent-squad #461). Everything
@@ -297,36 +299,35 @@ table() {
     ($plan.body | plan_parts | .before + .after | checklist) as $checklist
     # A role as a cell names it: the CEO, the CTO, DEV, QA.
     | def role: if IN("CEO", "CTO") then "the \(.)" else . end;
-    # A step'"'"'s row: done once ticked; else waiting for the version PR, where the release has one
-    # not yet merged, then for the open issues, then for its role: a CEO step is asked with
-    # needs-ceo on the plan issue.
-    def step_row($version_waits):
+    # A step'"'"'s row: done once ticked; else waiting for the open issues, then for its role: a CEO
+    # step is asked with needs-ceo on the plan issue. It waits for no version PR, which waits for it
+    # (agent-squad #649).
+    def step_row:
       {step: (.what | short), who}
       + (if .done then {state: "✅ done", next: "—"}
-         elif $version_waits then {state: "⚪ waits for the version PR", next: "—"}
          elif $waits then {state: "⚪ \($waits)", next: "—"}
          elif .who != "CEO" then {state: "⏳ waits for \(.who | role)", next: "\(.who): \(.what | short)"}
          elif $asked then {state: "⏳ waits for the CEO", next: "CEO: \(.what | short)"}
          else {state: "⚪ not asked yet", next: "CTO: ask the CEO"} end);
-    # The release'"'"'s own steps where the repository tracks SQUAD.md with a Version: line: the version
-    # PR, the plan'"'"'s steps, then the tag, the Release, the timeline'"'"'s post, linked once it
-    # is there, and the install. The version PR, while it is
-    # open, shows as an issue'"'"'s PR does, whether the milestone'"'"'s issues are closed or not. The tag
-    # waits for the version PR, then for each step not ticked, named by its row; with no step, for
-    # the version PR alone; then for main'"'"'s CI on the version PR'"'"'s merge to pass, and so
-    # does the Release (agent-squad #604). Elsewhere, the plan'"'"'s steps alone.
-    (if $release == null then [$checklist[] | step_row(false)]
+    # The release'"'"'s own steps where the repository tracks SQUAD.md with a Version: line: the plan'"'"'s
+    # steps, the version PR, then the tag, the Release, the timeline'"'"'s post, linked once it is
+    # there, and the install. The version PR waits for the open issues, then for each step not
+    # ticked, named by its row (agent-squad #649); while it is open, it shows as an issue'"'"'s PR
+    # does. The tag waits for the version PR, then for main'"'"'s CI on its merge to pass, and so does
+    # the Release (agent-squad #604). Elsewhere, the plan'"'"'s steps alone.
+    (if $release == null then [$checklist[] | step_row]
        else
          ($release.charter >= $release.version) as $versioned
-         | [$checklist | to_entries[] | select(.value.done | not) | .key + ($items | length) + 2] as $unticked
+         | [$checklist | to_entries[] | select(.value.done | not) | .key + ($items | length) + 1] as $unticked
          | ($unticked | if length > 3 then "\(length) steps" elif length > 1 then "steps \(map(tostring) | join(", "))"
                         else "step \(.[0])" end) as $unticked_names
-         | [{step: "Version PR", who: "CTO"}
+         | [$checklist[] | step_row]
+           + [{step: "Version PR", who: "CTO"}
             + (if $versioned then {state: "✅ done", next: "—"}
                elif $version_pr != null then $version_pr | version_cells
                elif $waits then {state: "⚪ \($waits)", next: "—"}
+               elif $unticked != [] then {state: "⚪ waits for \($unticked_names)", next: "—"}
                else {state: "⚪ not started", next: "CTO: open it"} end)]
-           + [$checklist[] | step_row($versioned | not)]
            # main'"'"'s CI on the version PR'"'"'s merge, the commit the tag names
            # (agent-squad #604): ✅ passed, ⏳ running, ❌ failed, ⚪ not run, or not run as far
            # as the plan can tell, when no merged PR is the version PR; and the CTO'"'"'s step

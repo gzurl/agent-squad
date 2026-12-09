@@ -264,11 +264,12 @@ labelled `needs-ceo` are your inbox.
 repository's issues, and so does any other deliverable of two or more issues; an issue on its own
 has none. It holds a table: one row per issue, with where it stands and whose the next step is, then
 the plan's own steps, those your project's `AGENTS.md` asks of you, such as your read of the README,
-each ticked once done. The table changes whenever an agent changes the state of an issue or a pull
-request, and at every pass of `/squad-watch`, so that you can follow the work from your phone.
-`/squad-resume` shows you the same table. The plan issue also lists its issues as its sub-issues, up
-to the 100 GitHub allows, with GitHub's bar of how many are done, and each of them names the plan
-issue as its parent.
+each ticked once done. Your read comes once the release's issues are merged, and before its last
+step, the version: a change you ask for then is one more issue of the release. The table changes
+whenever an agent changes the state of an issue or a pull request, and at every pass of
+`/squad-watch`, so that you can follow the work from your phone. `/squad-resume` shows you the same
+table. The plan issue also lists its issues as its sub-issues, up to the 100 GitHub allows, with
+GitHub's bar of how many are done, and each of them names the plan issue as its parent.
 
 **Where a release's time went.** `/squad-timeline`, in any of the squad's sessions, shows you a
 table for the release in progress, or for the last one closed, or for the one you name, as
