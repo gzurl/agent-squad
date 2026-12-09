@@ -11,22 +11,22 @@
 # number: the issue, its owner, where it stands, and the next step and whose it is, from
 # squad-steps.jq, which the stall detector shares. Then the plan's own steps (SQUAD.md §3,
 # agent-squad #560): each checklist line of the plan issue's description, outside its markers, its
-# fenced code and its HTML comments, that starts with the role that takes it, as
-# "- [ ] CEO: read the README", is a row of that role's, done once ticked, in any repository, which
-# waits for the milestone's open issues. Where the repository tracks SQUAD.md with a Version: line,
-# as the method's own repository does, and the milestone's title starts with vN, the version PR
-# comes after them, waiting for every step to be ticked, so that a change asked at a step, as at
-# the CEO's read of the README, is an issue merged before it, and the version PR stays the
-# release's last (agent-squad #649). Then the tag, the Release, the release's timeline posted on
-# the plan issue (agent-squad #584) and the install here, the tag waiting for the version PR, then
-# for main's CI on its merge to pass, which its row shows until the Release is published, the
-# Release waiting for it too (agent-squad #604). While the version PR is open, its row shows it as an issue's row shows its
-# PR: the version PR names the plan issue ("Part of #N") and closes no issue (SQUAD.md §3,
-# agent-squad #384). One that GitHub links to an issue all the same, through words
-# other than "Closes #N", still shows there, with that issue named (agent-squad #461). Everything
-# comes from GitHub, except the install, which comes from .agent-squad/install.log of the main
-# checkout: a release is installed once the last install brought it in or a later one (agent-squad
-# #462).
+# fenced code and its HTML comments, that starts with the role that takes it, as "- [ ] CEO: read
+# the README", is a row of that role's, done once ticked, in any repository, which waits for the
+# milestone's open issues. Where the repository tracks SQUAD.md with a Version: line, as the
+# method's own repository does, and the milestone's title starts with vN, the version PR comes after
+# them, waiting for every step to be ticked, so that a change asked at a step, as at the CEO's read
+# of the README, is an issue merged before it, and the version PR stays the release's last
+# (agent-squad #649). Then the tag, the Release, the release's timeline posted on the plan issue
+# (agent-squad #584) and the install here, the tag waiting for the version PR and the open issues
+# (agent-squad #651), then for main's CI on its merge to pass, which its row shows until the Release
+# is published, the Release waiting for it too (agent-squad #604). While the version PR is open, its
+# row shows it as an issue's row shows its PR: the version PR names the plan issue ("Part of #N")
+# and closes no issue (SQUAD.md §3, agent-squad #384). One that GitHub links to an issue all the
+# same, through words other than "Closes #N", still shows there, with that issue named (agent-squad
+# #461). Everything comes from GitHub, except the install, which comes from .agent-squad/install.log
+# of the main checkout: a release is installed once the last install brought it in or a later one
+# (agent-squad #462).
 #
 # --update rewrites what lies between each plan issue's markers, and only when the table changed,
 # its time left out. Editing a description notifies nobody, and updates by several agents converge,
@@ -313,8 +313,9 @@ table() {
     # steps, the version PR, then the tag, the Release, the timeline'"'"'s post, linked once it is
     # there, and the install. The version PR waits for the open issues, then for each step not
     # ticked, named by its row (agent-squad #649); while it is open, it shows as an issue'"'"'s PR
-    # does. The tag waits for the version PR, then for main'"'"'s CI on its merge to pass, and so does
-    # the Release (agent-squad #604). Elsewhere, the plan'"'"'s steps alone.
+    # does. The tag waits for the version PR, then for the open issues, as one opened after the
+    # version PR'"'"'s merge would be missing from it (agent-squad #651), then for main'"'"'s CI on its
+    # merge to pass, and so does the Release (agent-squad #604). Elsewhere, the plan'"'"'s steps alone.
     (if $release == null then [$checklist[] | step_row]
        else
          ($release.charter >= $release.version) as $versioned
@@ -342,12 +343,13 @@ table() {
             | {step: "Tag, Release, install here", who: "CTO",
              state: (if $done then "✅ done, [timeline](\($release.posted))\(if $by_later == "" then "" else ", installed\($by_later)" end)"
                      elif ($release.tagged | not) and ($versioned | not) then "⚪ waits for the version PR"
+                     elif ($release.tagged | not) and $waits != null then "⚪ \($waits)"
                      elif ($release.tagged | not) and $unticked != [] then "⚪ waits for \($unticked_names)"
                      elif ($release.tagged | not) and $ci == "✅" then "⚪ not tagged yet, \($main_ci)"
                      elif $release.tagged | not then "\(if $ci == "⏳" then "⏳" else "⚠️" end) not tagged yet, \($main_ci)"
                      else "⏳ tag ✅, \(if $release.published then "" else "CI \($ci), " end)Release \(if $release.published then "✅" else "⚪" end), timeline \(if $release.posted then "[✅](\($release.posted))" else "⚪" end), install \(if $release.installed then "✅\($by_later)" else "⚪" end)" end),
              next: (if $done then "—"
-                    elif ($release.tagged | not) and (($versioned | not) or $unticked != []) then "—"
+                    elif ($release.tagged | not) and (($versioned | not) or $waits != null or $unticked != []) then "—"
                     elif ($release.published | not) and $ci_next != null then $ci_next
                     elif $release.tagged | not then "CTO: tag it"
                     elif $release.published | not then "CTO: publish the Release"
