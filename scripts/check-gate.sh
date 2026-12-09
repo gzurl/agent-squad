@@ -1061,8 +1061,8 @@ echo ".agent-squad/" > "$w18/.gitignore"
 git -C "$w18" config core.hooksPath "$w18/.agent-squad/playbook/.githooks"
 # shellcheck disable=SC2016 # the check's $1 is its own, written as it is
 printf '#!/usr/bin/env bash\necho "$1" >> "%s/ran"\n' "$s18" > "$w18/rec.sh" && chmod +x "$w18/rec.sh"
-printf '%s\n' './rec.sh docs  # squad-checks: unaffected by docs/ *.md !docs/api/' './rec.sh always' \
-  './rec.sh code # squad-checks: unaffected by src/' 'release/*' > "$w18/lines"
+printf '%s\n' './rec.sh docs  # paths-ignore: docs/** **/*.md !docs/api/**' './rec.sh always' \
+  './rec.sh code # paths-ignore: src/**' 'release/*' > "$w18/lines"
 head -n 3 "$w18/lines" > "$w18/.agent-squad-checks" && tail -n 1 "$w18/lines" > "$w18/.agent-squad-release-branches"
 rm "$w18/lines"
 mkdir -p "$w18/docs" "$w18/src" && echo guide > "$w18/docs/guide.md" && echo code > "$w18/src/lib.sh" && echo readme > "$w18/README.md"
@@ -1082,7 +1082,7 @@ git -C "$w18" checkout -q -b b1 origin/main
 echo more >> "$w18/docs/guide.md" && echo more >> "$w18/README.md" && echo notes > "$w18/docs/notes.txt" \
   && commit "$w18" "docs" >/dev/null
 pushed "a push that changes only what a check declares unaffected skips that check, and runs the rest" b1 "always code "
-if grep -qF "checks: skipped: ./rec.sh docs  # squad-checks: unaffected by docs/ *.md !docs/api/" <<<"$out18" \
+if grep -qF "checks: skipped: ./rec.sh docs  # paths-ignore: docs/** **/*.md !docs/api/**" <<<"$out18" \
   && grep -qF "pre-push: the push changes 3 file(s) against origin/main" <<<"$out18"; then
   pass "and the gate says which check it skipped, and against what"
 else
@@ -1092,7 +1092,7 @@ fi
 git -C "$w18" checkout -q -b b2 origin/main
 echo more >> "$w18/docs/guide.md" && echo more >> "$w18/src/lib.sh" && commit "$w18" "docs and code" >/dev/null
 pushed "a push that also changes another file runs the check" b2 "docs always code "
-#     A file under docs/api/, which the docs check takes back with !, runs it.
+#     A file under docs/api/, which the docs check's last pattern takes back with !, runs it.
 git -C "$w18" checkout -q -b b8 origin/main
 mkdir -p "$w18/docs/api" && echo ref > "$w18/docs/api/ref.md" && commit "$w18" "the API reference" >/dev/null
 pushed "a file that a ! pattern takes back runs the check" b8 "docs always code "
@@ -1100,14 +1100,14 @@ pushed "a file that a ! pattern takes back runs the check" b8 "docs always code 
 git -C "$w18" checkout -q -b b9 origin/main
 git -C "$w18" commit -q --allow-empty -m "nothing"
 pushed "a push that changes no file runs every check" b9 "docs always code "
-if grep -qF "pre-push: every check runs, as the list declares paths but it changes no file against origin/main" <<<"$out18"; then
+if grep -qF "pre-push: every check runs, as the list declares paths-ignore but it changes no file against origin/main" <<<"$out18"; then
   pass "and says why"
 else
   fail "the push with no file was not said: $out18"
 fi
 #     A list that declares nothing runs as it always has, and the gate says nothing of files.
 git -C "$w18" checkout -q -b b10 origin/main
-sed -i.bak 's/  *# squad-checks: unaffected by.*$//' "$w18/.agent-squad-checks" && rm "$w18/.agent-squad-checks.bak"
+sed -i.bak 's/  *# paths-ignore:.*$//' "$w18/.agent-squad-checks" && rm "$w18/.agent-squad-checks.bak"
 echo more >> "$w18/docs/guide.md" && commit "$w18" "a list without declarations" >/dev/null
 pushed "a list that declares nothing runs every check" b10 "docs always code "
 if grep -q "^pre-push: " <<<"$out18"; then
@@ -1138,7 +1138,7 @@ rm -f "$s18/ran"
 out18="$(SQUAD_MAIN_EXCEPTION='#1' git -C "$w18" push -q origin HEAD:refs/heads/main 2>&1)"
 code=$?
 if [ "$code" -eq 0 ] && [ "$(tr '\n' ' ' < "$s18/ran")" = "docs always code " ] \
-  && grep -qF "pre-push: every check runs, as the list declares paths but it updates main" <<<"$out18"; then
+  && grep -qF "pre-push: every check runs, as the list declares paths-ignore but it updates main" <<<"$out18"; then
   pass "a push to main runs every check, and says why"
 else
   fail "a push to main: exit $code, ran '$(tr '\n' ' ' < "$s18/ran" 2>/dev/null)', said: $out18"
@@ -1150,7 +1150,7 @@ git clone -q -b main "$s18/remote.git" "$s18/other" && git -C "$s18/other" confi
 git -C "$w18" checkout -q -b b7 b1
 echo again >> "$w18/docs/guide.md" && commit "$w18" "docs again" >/dev/null
 pushed "a base the clone does not have runs every check" b7 "docs always code "
-if grep -qF "pre-push: every check runs, as the list declares paths but this clone lacks the tip of origin/main, which a fetch brings" <<<"$out18"; then
+if grep -qF "pre-push: every check runs, as the list declares paths-ignore but this clone lacks the tip of origin/main, which a fetch brings" <<<"$out18"; then
   pass "and says why"
 else
   fail "the unknown base was not said: $out18"
@@ -1160,14 +1160,14 @@ git -C "$w18" fetch -q origin
 git -C "$w18" checkout -q --orphan b11 origin/main
 commit "$w18" "a history of its own" >/dev/null
 pushed "a branch with no base among the remote's held branches runs every check" b11 "docs always code "
-if grep -qF "pre-push: every check runs, as the list declares paths but no branch of origin that only a PR changes is a base it can tell" <<<"$out18"; then
+if grep -qF "pre-push: every check runs, as the list declares paths-ignore but no branch of origin that only a PR changes is a base it can tell" <<<"$out18"; then
   pass "and says why"
 else
   fail "the missing base was not said: $out18"
 fi
 #     A list whose every check the push leaves out runs none, and the push goes through.
 git -C "$w18" checkout -q -b b12 origin/main
-printf '%s\n' './rec.sh one  # squad-checks: unaffected by docs/' './rec.sh two # squad-checks: unaffected by *.md' \
+printf '%s\n' './rec.sh one  # paths-ignore: docs/**' './rec.sh two # paths-ignore: **/*.md' \
   > "$w18/.agent-squad-checks" && commit "$w18" "two checks that documentation leaves out" >/dev/null
 SQUAD_MAIN_EXCEPTION='#1' git -C "$w18" push -q origin HEAD:refs/heads/main 2>/dev/null || exit 2
 git -C "$w18" fetch -q origin
@@ -1175,11 +1175,64 @@ echo more >> "$w18/docs/guide.md" && commit "$w18" "docs alone" >/dev/null
 pushed "a push that every check's paths hold runs none, and goes through" b13 ""
 #     A release that does not know declarations, which runs each line with bash -c, runs the check.
 rm -f "$s18/ran"
-(cd "$w18" && bash -c './rec.sh docs  # squad-checks: unaffected by docs/ *.md !docs/api/')
+(cd "$w18" && bash -c './rec.sh docs  # paths-ignore: docs/** **/*.md !docs/api/**')
 if [ "$(cat "$s18/ran" 2>/dev/null)" = docs ]; then
   pass "to bash -c, as an older release or today's CI runs a line, a declaration is a comment: the check runs"
 else
   fail "bash -c did not run the declared check"
 fi
+
+# 19. The patterns follow GitHub's filter pattern cheat sheet (agent-squad #642): each case is a row
+#     of its table, or one that bounds a row. squad-checks.sh is given one file that the push
+#     changes, and a list of one check whose paths-ignore is the pattern. `ignores <patterns> <file>
+#     <yes|no>` passes when the check is skipped for yes, and runs for no.
+s19="$lab/s19"
+git init -q "$s19" && printf '#!/usr/bin/env bash\ntrue\n' > "$s19/rec.sh" && chmod +x "$s19/rec.sh" || exit 2
+ignores() {
+  local got said
+  printf './rec.sh x  # paths-ignore: %s\n' "$1" > "$s19/.agent-squad-checks"
+  printf '%s\0' "$2" > "$s19/changed"
+  if (cd "$s19" && SQUAD_CHECKS_CHANGED="$s19/changed" "$root/scripts/squad-checks.sh" 2>&1) | grep -q '^checks: skipped: '; then
+    got=yes
+  else
+    got=no
+  fi
+  if [ "$3" = yes ]; then said="matches"; else said="does not match"; fi
+  if [ "$got" = "$3" ]; then pass "paths-ignore '$1' $said $2"; else fail "paths-ignore '$1' on $2: skipped $got, expected $3"; fi
+}
+ignores '*' README.md yes
+ignores '*' docs/a.md no
+ignores '*.jsx?' page.js yes
+ignores '*.jsx?' page.jsx yes
+ignores '*.jsx?' page.jsxx no
+ignores '**' all/the/files.md yes
+ignores '*.js' app.js yes
+ignores '*.js' js/index.js no
+ignores '**.js' src/js/app.js yes
+ignores 'docs/*' docs/file.txt yes
+ignores 'docs/*' docs/mona/octocat.txt no
+ignores 'docs/**' docs/mona/octocat.txt yes
+ignores 'docs/**' docsx/a.txt no
+ignores 'docs/**' old/docs/a.txt no
+ignores 'docs/**/*.md' docs/README.md yes
+ignores 'docs/**/*.md' docs/a/markdown/file.md yes
+ignores 'docs/**/*.md' docs/a.txt no
+ignores '**/docs/**' dir/docs/my-file.txt yes
+ignores '**/docs/**' mydocs/a.txt no
+ignores '**/README.md' README.md yes
+ignores '**/README.md' js/README.md yes
+ignores '**/README.md' README.md.bak no
+ignores '**/README.md' xREADME.md no
+ignores '**/*src/**' my-src/code/js/app.js yes
+ignores '**/*-post.md' path/their-post.md yes
+ignores '**/migrate-*.sql' db/sept/migrate-v1.sql yes
+ignores '*.md' READMEmd no
+ignores '[CB]at' Cat yes
+ignores '[CB]at' Hat no
+ignores '*.md !README.md' hello.md yes
+ignores '*.md !README.md' README.md no
+ignores '*.md !README.md' docs/hello.md no
+ignores '*.md !README.md README*' README.md yes
+ignores '*.md !README.md README*' README.doc yes
 
 exit "$status"
