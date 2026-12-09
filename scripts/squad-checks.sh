@@ -3,6 +3,16 @@
 # .agent-squad-checks, at the root of the checkout, as a command of its own, print one status line
 # per check, and exit non-zero when any of them failed. The checks run one after another, or side
 # by side when the list has the line `# squad-checks: side by side` (agent-squad #459).
+# A check may declare the paths that do not affect it, at the end of its line, with the name and the
+# patterns of GitHub Actions' paths-ignore (agent-squad #642): `<command>  # paths-ignore: **/*.md
+# docs/** !docs/DESIGN.md`. Given the files a push changes, in the file SQUAD_CHECKS_CHANGED names,
+# NUL-separated, as the pre-push gate gives them, a check whose patterns match every one of those
+# files is skipped, and said to be. The patterns follow GitHub's filter pattern cheat sheet: each
+# matches the whole path from the repository's root; * matches any characters but /, ** any at
+# all, and **/ none too, so that **/README.md matches README.md; ? and + repeat the character
+# before, zero or one time and one or more; [] is one character of a set. They are read in order,
+# and the last that matches a path decides: a pattern that starts with ! takes it back. A pattern
+# holds no space. Without that file, or with no file in it, every check runs, as a run by hand does.
 # Usage: <playbook>/scripts/squad-checks.sh, from anywhere inside the repository. <playbook> is the
 #        main checkout's .agent-squad/playbook (SQUAD.md §2.4); in the agent-squad repository
 #        itself, the script is scripts/squad-checks.sh.
@@ -38,6 +48,68 @@ fi
 if [ "${#commands[@]}" -eq 0 ]; then
   echo "checks: $list is missing or lists no command; list the project's checks there, one per line" >&2
   exit 2
+fi
+
+# The checks that the push's files leave out (agent-squad #642). A declaration is a comment to bash,
+# so a release that does not know it runs the check. The files come from the gate; none, or no
+# file to read them from, leaves every check to run.
+changed=()
+if [ -n "${SQUAD_CHECKS_CHANGED:-}" ] && [ -f "$SQUAD_CHECKS_CHANGED" ]; then
+  while IFS= read -r -d '' path || [ -n "$path" ]; do changed+=("$path"); done < "$SQUAD_CHECKS_CHANGED"
+fi
+declared='[[:space:]]# paths-ignore:[[:space:]]+(.*)$'
+# `regex <pattern>` sets $regex to the extended regular expression of a GitHub path pattern,
+# anchored at both ends: ** before a / is any directories, or none, and elsewhere any characters;
+# * is any characters but /; ?, + and [] keep their meaning; every other character is itself, the
+# others that a regular expression reads escaped.
+regex() {
+  local pattern="$1" i=0 c
+  regex=''
+  while [ "$i" -lt "${#pattern}" ]; do
+    c="${pattern:$i:1}"
+    if [ "${pattern:$i:3}" = '**/' ] && { [ "$i" -eq 0 ] || [ "${pattern:$((i - 1)):1}" = / ]; }; then
+      regex+='(.*/)?' i=$((i + 3))
+      continue
+    elif [ "${pattern:$i:2}" = '**' ]; then
+      regex+='.*' i=$((i + 2))
+      continue
+    fi
+    case "$c" in
+      '*') regex+='[^/]*' ;;
+      . | '^' | '$' | '(' | ')' | '{' | '}' | '|' | "\\") regex+="\\$c" ;;
+      *) regex+="$c" ;;
+    esac
+    i=$((i + 1))
+  done
+  regex="^$regex\$"
+}
+# `unaffected <patterns>` passes when the patterns match every file of the push, and there is one:
+# read in order, the last pattern that matches a file decides, a ! one against it.
+unaffected() {
+  local path pattern held patterns=()
+  [ "${#changed[@]}" -gt 0 ] || return 1
+  read -ra patterns <<<"$1"
+  [ "${#patterns[@]}" -gt 0 ] || return 1
+  for path in "${changed[@]}"; do
+    held=no
+    for pattern in "${patterns[@]}"; do
+      regex "${pattern#!}"
+      [[ "$path" =~ $regex ]] || continue
+      case "$pattern" in '!'*) held=no ;; *) held=yes ;; esac
+    done
+    [ "$held" = yes ] || return 1
+  done
+}
+skipped=()
+if [ "${#changed[@]}" -gt 0 ]; then
+  run=()
+  for line in "${commands[@]}"; do
+    if [[ "$line" =~ $declared ]] && unaffected "${BASH_REMATCH[1]}"; then skipped+=("$line"); else run+=("$line"); fi
+  done
+  commands=(${run[@]+"${run[@]}"})
+  for line in ${skipped[@]+"${skipped[@]}"}; do
+    echo "checks: skipped: $line (its paths-ignore matches every file the push changes)" >&2
+  done
 fi
 
 # The machine does not idle-sleep while the checks run, which can take longer than its idle delay:
@@ -158,7 +230,9 @@ watching() {
 }
 
 codes=()
-if [ "$side_by_side" = no ]; then
+if [ "${#commands[@]}" -eq 0 ]; then
+  : # every check was skipped
+elif [ "$side_by_side" = no ]; then
   # One after another, each check's output goes straight to the terminal.
   for i in "${!commands[@]}"; do
     echo "checks: running: ${commands[$i]}" >&2
@@ -196,6 +270,7 @@ fi
 # One line per check, so that a failure is read and not only counted.
 failed=0
 echo "checks: summary" >&2
+for line in ${skipped[@]+"${skipped[@]}"}; do echo "  skipped $line" >&2; done
 for i in "${!commands[@]}"; do
   if [ "${codes[$i]}" = 0 ]; then
     echo "  ok      ${commands[$i]}" >&2
