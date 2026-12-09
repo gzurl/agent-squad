@@ -19,9 +19,11 @@ The CEO's language is Spanish: everything addressed to the CEO is written in it,
 Messages between agents are written in English, like everything in the repository and on GitHub.
 
 ## The CEO's review
-The CEO reads the README before a release is tagged, when the release changes it: its plan lists
-`- [ ] CEO: read the README`, and a release that leaves the README as the last tag had lists no
-such step. Nothing else is the CEO's to check beyond QA's review.
+The CEO reads the README once the release's issues are merged and before its version PR, when the
+release changes it: its plan lists `- [ ] CEO: read the README`, and a release that leaves the
+README as the last tag had lists no such step. A change the CEO asks for at the read is an issue of
+the release, merged before the version PR (SQUAD.md §3, #649). Nothing else is the CEO's to check
+beyond QA's review.
 
 ## This is the upstream
 This repository is where the method is maintained: its files are **edited here, through PRs**
@@ -87,7 +89,8 @@ Your session name tells you who you are: `CTO:agent-squad`, `DEV:agent-squad` or
 - A release built over several PRs lands on `main` one PR at a time, each naming the release's
   parent issue; only its **last** PR bumps `Version:` and writes the CHANGELOG entry. That last
   PR, the release's version PR, names the plan issue with `Part of #N` and closes no issue
-  (SQUAD.md §3), and the plan's table shows it on its *Version PR* row. Projects install tags
+  (SQUAD.md §3), and the plan's table shows it on its *Version PR* row, which waits for the plan's
+  steps to be ticked, the CEO's read of the README among them (#649). Projects install tags
   only, so `main` between two tags is never installed. This repository runs the installed release
   too; what its agents run from `main` is only its own checks list, CI and tests, which each
   intermediate PR keeps working, recording in this file anything that changes for the agents.

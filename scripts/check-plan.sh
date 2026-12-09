@@ -383,8 +383,8 @@ cat > "$lab/expected" <<EOF
 | 11 | #9 A draft | DEV | 👀 PR #15 draft (\`ddddddd\`), no CI | DEV: finish the draft |
 | 12 | #20 Approved, a reviewer requested | DEV | 👀 PR #17 approved (\`fffffff\`), CI ✅ | wait for alice |
 | 13 | #21 In review, no open PR | DEV | 👀 in review, no open PR | DEV: carry on |
-| 14 | Version PR | CTO | ⚪ waits for 9 issues | — |
-| 15 | read the README | CEO | ⚪ waits for the version PR | — |
+| 14 | read the README | CEO | ⚪ waits for 9 issues | — |
+| 15 | Version PR | CTO | ⚪ waits for 9 issues | — |
 | 16 | Tag, Release, install here | CTO | ⚪ waits for the version PR | — |
 EOF
 check "half done, upstream: exit 0" bash -c '[ "$1" -eq 0 ]' _ "$code"
@@ -395,10 +395,10 @@ crlf run
 check "with a jq that ends its lines with CRLF: exit 0, and the same table" \
   bash -c '[ "$1" -eq 0 ] && diff "$2" <(printf "%s\n" "$3") >&2' _ "$code" "$lab/expected" "$out"
 
-# 4. The release's own steps, step by step, upstream: every issue closed, the version PR not yet
-#    merged, then merged, then the plan's step asked of the CEO, ticked, then the tag once main's
-#    CI on the version PR's merge has passed (agent-squad #604), the Release, the timeline's post
-#    on the plan issue (agent-squad #584) and the install.
+# 4. The release's own steps, step by step, upstream: every issue closed, the plan's step asked of
+#    the CEO while the version PR waits for it (agent-squad #649), ticked, then the version PR,
+#    merged, then the tag once main's CI on its merge has passed (agent-squad #604), the Release,
+#    the timeline's post on the plan issue (agent-squad #584) and the install.
 world && upstream 54
 issue 1 closed "Done" "👨🏼‍💻 owner:dev" && set_issue 1 '.closer = 11'
 plan_issue 10
@@ -409,42 +409,49 @@ expect_steps() {
   run
   check "$1" bash -c '[ "$1" = "$2" ]' _ "$(steps)" "$2"
 }
-expect_steps "every issue closed, the version PR not merged: the CTO opens it, and the step and the tag wait for it" \
-"| 2 | Version PR | CTO | ⚪ not started | CTO: open it |
-| 3 | read the README | CEO | ⚪ waits for the version PR | — |
+expect_steps "every issue closed: the CTO asks the CEO, and the version PR waits for the step" \
+"| 2 | read the README | CEO | ⚪ not asked yet | CTO: ask the CEO |
+| 3 | Version PR | CTO | ⚪ waits for step 2 | — |
 | 4 | Tag, Release, install here | CTO | ⚪ waits for the version PR | — |"
 check "and main's CI is not read before the version PR is merged" bash -c '! grep -q CROSS_REFERENCED_EVENT "$1"' _ "$CALLS"
-upstream 55
-expect_steps "the version PR merged: the CTO asks the CEO, and the tag waits for the step" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ⚪ not asked yet | CTO: ask the CEO |
-| 4 | Tag, Release, install here | CTO | ⚪ waits for step 3 | — |"
 set_issue 10 '.labels += [{name: "👨🏻‍💼 needs-ceo"}]'
-expect_steps "the plan issue labelled needs-ceo: the step waits for the CEO" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ⏳ waits for the CEO | CEO: read the README |
-| 4 | Tag, Release, install here | CTO | ⚪ waits for step 3 | — |"
+expect_steps "the plan issue labelled needs-ceo: the step waits for the CEO, and the version PR for it" \
+"| 2 | read the README | CEO | ⏳ waits for the CEO | CEO: read the README |
+| 3 | Version PR | CTO | ⚪ waits for step 2 | — |
+| 4 | Tag, Release, install here | CTO | ⚪ waits for the version PR | — |"
 set_issue 10 '.labels = [] | .body |= sub("- \\[ \\] CEO:"; "- [x] CEO:")'
-expect_steps "the step ticked: done, and with main's CI passed on the version PR's merge, the CTO tags the release" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ✅ done | — |
+expect_steps "the step ticked: done, and the CTO opens the version PR" \
+"| 2 | read the README | CEO | ✅ done | — |
+| 3 | Version PR | CTO | ⚪ not started | CTO: open it |
+| 4 | Tag, Release, install here | CTO | ⚪ waits for the version PR | — |"
+upstream 55
+expect_steps "the version PR merged, main's CI passed on its merge: the CTO tags the release" \
+"| 2 | read the README | CEO | ✅ done | — |
+| 3 | Version PR | CTO | ✅ done | — |
 | 4 | Tag, Release, install here | CTO | ⚪ not tagged yet, main's CI ✅ on \`2020202\` | CTO: tag it |"
+#    A version PR merged before a step was ticked, out of the order above: the tag waits for the step.
+set_issue 10 '.body |= sub("- \\[x\\] CEO:"; "- [ ] CEO:")'
+expect_steps "a version PR merged before the step is ticked: the tag waits for the step" \
+"| 2 | read the README | CEO | ⚪ not asked yet | CTO: ask the CEO |
+| 3 | Version PR | CTO | ✅ done | — |
+| 4 | Tag, Release, install here | CTO | ⚪ waits for step 2 | — |"
+set_issue 10 '.body |= sub("- \\[ \\] CEO:"; "- [x] CEO:")'
 echo '[{"ref": "refs/tags/v550"}]' > "$W/refs.json"
 expect_steps "a tag whose name only starts the same is not the release's" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ✅ done | — |
+"| 2 | read the README | CEO | ✅ done | — |
+| 3 | Version PR | CTO | ✅ done | — |
 | 4 | Tag, Release, install here | CTO | ⚪ not tagged yet, main's CI ✅ on \`2020202\` | CTO: tag it |"
 check "and the plan issue's comments are not read before the tag" bash -c '! grep -q "/comments" "$1"' _ "$CALLS"
 echo '[{"ref": "refs/tags/v55"}, {"ref": "refs/tags/v550"}]' > "$W/refs.json"
 expect_steps "tagged: the CTO publishes the Release" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ✅ done | — |
+"| 2 | read the README | CEO | ✅ done | — |
+| 3 | Version PR | CTO | ✅ done | — |
 | 4 | Tag, Release, install here | CTO | ⏳ tag ✅, CI ✅, Release ⚪, timeline ⚪, install ⚪ | CTO: publish the Release |"
 echo '[{"tag_name": "v54"}, {"tag_name": "v55"}]' > "$W/releases.json"
 printf '2026-10-13 18:00 v54 -> v55\n2026-10-13 18:05 v55 -> v54\n' > "$project/.agent-squad/install.log"
 expect_steps "published, and installed here earlier but not last: the CTO posts the timeline" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ✅ done | — |
+"| 2 | read the README | CEO | ✅ done | — |
+| 3 | Version PR | CTO | ✅ done | — |
 | 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ✅, timeline ⚪, install ⚪ | CTO: post the timeline |"
 check "and main's CI is not read once the Release is published" bash -c '! grep -q CROSS_REFERENCED_EVENT "$1"' _ "$CALLS"
 #    The timeline's post is a comment of the squad's accounts with the marker on a line of its own:
@@ -458,35 +465,35 @@ comment_on_plan() {
 comment_on_plan 1 CONTRIBUTOR $'**👷🏼‍♂️[CTO]:** ✅ Timeline.\n<!-- squad-timeline -->\n\n| table |'
 comment_on_plan 2 OWNER '**👷🏼‍♂️[CTO]:** ⏳ It posts the table with <!-- squad-timeline --> on a line of its own.'
 expect_steps "an outside account's post, or a quote of the marker, is no timeline's post" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ✅ done | — |
+"| 2 | read the README | CEO | ✅ done | — |
+| 3 | Version PR | CTO | ✅ done | — |
 | 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ✅, timeline ⚪, install ⚪ | CTO: post the timeline |"
 comment_on_plan 3 OWNER $'**👷🏼‍♂️[CTO]:** ✅ Timeline.\n<!-- squad-timeline -->\n\n| an older table |'
 comment_on_plan 4 MEMBER $'**👷🏼‍♂️[CTO]:** ✅ Timeline.\r\n<!-- squad-timeline -->\r\n\r\n| table |'
 expect_steps "posted: the row links the latest post, and the CTO installs it" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ✅ done | — |
+"| 2 | read the README | CEO | ✅ done | — |
+| 3 | Version PR | CTO | ✅ done | — |
 | 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ✅, timeline [✅](https://github.com/o/r/issues/10#issuecomment-4), install ⚪ | CTO: install it here |"
 printf '2026-10-13 18:10 v54 -> v55\n' >> "$project/.agent-squad/install.log"
 expect_steps "installed here: every step done, the timeline linked" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ✅ done | — |
+"| 2 | read the README | CEO | ✅ done | — |
+| 3 | Version PR | CTO | ✅ done | — |
 | 4 | Tag, Release, install here | CTO | ✅ done, [timeline](https://github.com/o/r/issues/10#issuecomment-4) | — |"
 #    A later release's install brings this one in, and the row names it (agent-squad #462).
 printf '2026-10-14 09:00 v55 -> v56\n' >> "$project/.agent-squad/install.log"
 expect_steps "installed by a later release, v56: done, naming it" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ✅ done | — |
+"| 2 | read the README | CEO | ✅ done | — |
+| 3 | Version PR | CTO | ✅ done | — |
 | 4 | Tag, Release, install here | CTO | ✅ done, [timeline](https://github.com/o/r/issues/10#issuecomment-4), installed by v56 | — |"
 echo '[{"tag_name": "v54"}]' > "$W/releases.json"
 expect_steps "and with its Release not published, the install is still done, by v56" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ✅ done | — |
+"| 2 | read the README | CEO | ✅ done | — |
+| 3 | Version PR | CTO | ✅ done | — |
 | 4 | Tag, Release, install here | CTO | ⏳ tag ✅, CI ✅, Release ⚪, timeline [✅](https://github.com/o/r/issues/10#issuecomment-4), install ✅ by v56 | CTO: publish the Release |"
 echo '[{"tag_name": "v54"}, {"tag_name": "v55"}]' > "$W/releases.json" && echo '[]' > "$W/comments.json"
 expect_steps "and with no timeline posted, the row waits for it, installed or not" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ✅ done | — |
+"| 2 | read the README | CEO | ✅ done | — |
+| 3 | Version PR | CTO | ✅ done | — |
 | 4 | Tag, Release, install here | CTO | ⏳ tag ✅, Release ✅, timeline ⚪, install ✅ by v56 | CTO: post the timeline |"
 echo '[{"tag_name": "v54"}, {"tag_name": "v55"}]' > "$W/releases.json"
 printf '2026-10-14 09:00 v55 -> v56\n' > "$project/.agent-squad/install.log"
@@ -522,9 +529,9 @@ expect_steps "\"No README read:\" and \"README read by:\" are plain text: no row
 #     fenced block, an HTML comment or the markers. A fence closes only on its own character, at
 #     least as long: a fence of three closes on one of four, a ``` line inside ~~~ hides no step
 #     after it, and a fence of four quotes a fence of three (QA's finding on PR #570).
-#     Ticked, a step is done; unticked, it waits for
-#     the version PR, then for its role: the CEO's once asked, another role's at once. The tag waits
-#     for the steps not ticked, named by their rows, past three by their count.
+#     Ticked, a step is done; unticked, it waits for the open issues, then for its role: the CEO's
+#     once asked, another role's at once. The version PR waits for the steps not ticked, named by
+#     their rows, past three by their count (agent-squad #649).
 world && upstream 54
 issue 1 closed "Done" "👨🏼‍💻 owner:dev" && set_issue 1 '.closer = 11'
 plan_issue 10
@@ -560,38 +567,38 @@ Note: - [ ] CEO: read it
 - [ ] CEO: between the markers
 <!-- squad-plan:end -->
   - [ ] QA: indented, after the markers'
-expect_steps "the version PR not merged: the steps not ticked wait for it, the ticked ones are done" \
-"| 2 | Version PR | CTO | ⚪ not started | CTO: open it |
-| 3 | read the README | CEO | ⚪ waits for the version PR | — |
-| 4 | try the install \\| twice | QA | ✅ done | — |
-| 5 | announce it | CTO | ✅ done | — |
-| 6 | update the board | DEV | ⚪ waits for the version PR | — |
-| 7 | indented, after the markers | QA | ⚪ waits for the version PR | — |
+expect_steps "steps not ticked wait for their role, the ticked ones are done, and the version PR waits for each step not ticked" \
+"| 2 | read the README | CEO | ⚪ not asked yet | CTO: ask the CEO |
+| 3 | try the install \\| twice | QA | ✅ done | — |
+| 4 | announce it | CTO | ✅ done | — |
+| 5 | update the board | DEV | ⏳ waits for DEV | DEV: update the board |
+| 6 | indented, after the markers | QA | ⏳ waits for QA | QA: indented, after the markers |
+| 7 | Version PR | CTO | ⚪ waits for steps 2, 5, 6 | — |
 | 8 | Tag, Release, install here | CTO | ⚪ waits for the version PR | — |"
-upstream 55
-expect_steps "the version PR merged: each step waits for its role, and the tag for each step not ticked" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ⚪ not asked yet | CTO: ask the CEO |
-| 4 | try the install \\| twice | QA | ✅ done | — |
-| 5 | announce it | CTO | ✅ done | — |
-| 6 | update the board | DEV | ⏳ waits for DEV | DEV: update the board |
-| 7 | indented, after the markers | QA | ⏳ waits for QA | QA: indented, after the markers |
-| 8 | Tag, Release, install here | CTO | ⚪ waits for steps 3, 6, 7 | — |"
 set_issue 10 '.body |= sub("\\* \\[X\\] CTO:"; "* [ ] CTO:")'
-check "a fourth step not ticked: the tag counts them, and the CTO's step waits for the CTO" \
-  bash -c 'grep -qxF "| 5 | announce it | CTO | ⏳ waits for the CTO | CTO: announce it |" <<<"$1" && grep -qxF "| 8 | Tag, Release, install here | CTO | ⚪ waits for 4 steps | — |" <<<"$1"' \
+check "a fourth step not ticked: the version PR counts them, and the CTO's step waits for the CTO" \
+  bash -c 'grep -qxF "| 4 | announce it | CTO | ⏳ waits for the CTO | CTO: announce it |" <<<"$1" && grep -qxF "| 7 | Version PR | CTO | ⚪ waits for 4 steps | — |" <<<"$1"' \
   _ "$(run && steps)"
 set_issue 10 '.body |= (sub("- \\[ \\] CEO: read the README"; "- [x] CEO: read the README") | sub("\\* \\[ \\] CTO:"; "* [x] CTO:") | sub("\\+ \\[ \\] DEV:"; "+ [x] DEV:"))'
-check "one step left: the tag names it" \
-  bash -c 'grep -qxF "| 8 | Tag, Release, install here | CTO | ⚪ waits for step 7 | — |" <<<"$1"' _ "$(run && steps)"
+check "one step left: the version PR names it" \
+  bash -c 'grep -qxF "| 7 | Version PR | CTO | ⚪ waits for step 6 | — |" <<<"$1"' _ "$(run && steps)"
 set_issue 10 '.body |= sub("  - \\[ \\] QA:"; "  - [x] QA:")'
-expect_steps "every step ticked: the CTO tags the release" \
-"| 2 | Version PR | CTO | ✅ done | — |
-| 3 | read the README | CEO | ✅ done | — |
-| 4 | try the install \\| twice | QA | ✅ done | — |
-| 5 | announce it | CTO | ✅ done | — |
-| 6 | update the board | DEV | ✅ done | — |
-| 7 | indented, after the markers | QA | ✅ done | — |
+expect_steps "every step ticked: the CTO opens the version PR" \
+"| 2 | read the README | CEO | ✅ done | — |
+| 3 | try the install \\| twice | QA | ✅ done | — |
+| 4 | announce it | CTO | ✅ done | — |
+| 5 | update the board | DEV | ✅ done | — |
+| 6 | indented, after the markers | QA | ✅ done | — |
+| 7 | Version PR | CTO | ⚪ not started | CTO: open it |
+| 8 | Tag, Release, install here | CTO | ⚪ waits for the version PR | — |"
+upstream 55
+expect_steps "and once it is merged, the CTO tags the release" \
+"| 2 | read the README | CEO | ✅ done | — |
+| 3 | try the install \\| twice | QA | ✅ done | — |
+| 4 | announce it | CTO | ✅ done | — |
+| 5 | update the board | DEV | ✅ done | — |
+| 6 | indented, after the markers | QA | ✅ done | — |
+| 7 | Version PR | CTO | ✅ done | — |
 | 8 | Tag, Release, install here | CTO | ⚪ not tagged yet, main's CI ✅ on \`2020202\` | CTO: tag it |"
 
 # 4d. main's CI on the version PR's merge, the commit the tag names (agent-squad #604): the version
@@ -667,8 +674,8 @@ cat > "$lab/expected" <<EOF
 |---|---|---|---|---|
 | 1 | #1 Done | DEV | ✅ closed by PR #11 | — |
 | 2 | #2 Second | DEV | 👀 PR #30 in review (\`bbbbbbb\`), CI ✅ | QA: review |
-| 3 | Version PR | CTO | ⚪ waits for #2 | — |
-| 4 | read the README | CEO | ⚪ waits for the version PR | — |
+| 3 | read the README | CEO | ⚪ waits for #2 | — |
+| 4 | Version PR | CTO | ⚪ waits for #2 | — |
 | 5 | Tag, Release, install here | CTO | ⚪ waits for the version PR | — |
 EOF
 check "PRs that name the plan issue or another, none the version PR: exit 0" bash -c '[ "$1" -eq 0 ]' _ "$code"
@@ -681,28 +688,31 @@ expect_version() {
   check "$1" bash -c '[ "$1" = "$2" ]' _ "$(grep -F '| Version PR |' <<<"$out")" "$2"
 }
 set_issue 2 '.state = "closed" | .closer = 30'
-expect_version "every issue closed, none of those PRs the version PR: the CTO opens it" \
-  "| 3 | Version PR | CTO | ⚪ not started | CTO: open it |"
+expect_version "every issue closed, the README not read: the version PR waits for that step" \
+  "| 4 | Version PR | CTO | ⚪ waits for step 3 | — |"
+set_issue 10 '.body |= sub("- \\[ \\] CEO:"; "- [x] CEO:")'
+expect_version "and once it is ticked, none of those PRs the version PR: the CTO opens it" \
+  "| 4 | Version PR | CTO | ⚪ not started | CTO: open it |"
 open_pr 20 "**👷🏼‍♂️[CTO]:** Part of #10." "" aaaaaaa1111 pending
 expect_version "the version PR open, no verdict: QA reviews it" \
-  "| 3 | Version PR | CTO | 👀 PR #20 in review (\`aaaaaaa\`), CI ⏳ | QA: review |"
+  "| 4 | Version PR | CTO | 👀 PR #20 in review (\`aaaaaaa\`), CI ⏳ | QA: review |"
 review 20 aaaaaaa1111 CHANGES-REQUESTED
 expect_version "changes requested on its head: its author answers" \
-  "| 3 | Version PR | CTO | 👀 PR #20 changes requested (\`aaaaaaa\`), CI ⏳ | CTO: answer the review |"
+  "| 4 | Version PR | CTO | 👀 PR #20 changes requested (\`aaaaaaa\`), CI ⏳ | CTO: answer the review |"
 review 20 aaaaaaa1111 APPROVED
 expect_version "approved: its author merges it" \
-  "| 3 | Version PR | CTO | 👀 PR #20 approved (\`aaaaaaa\`), CI ⏳ | CTO: merge |"
+  "| 4 | Version PR | CTO | 👀 PR #20 approved (\`aaaaaaa\`), CI ⏳ | CTO: merge |"
 open_pr 21 "**👷🏼‍♂️[CTO]:** v55, part of #10." "" fffffff6666 pass
 expect_version "two version PRs: the highest-numbered, whatever the case of its words" \
-  "| 3 | Version PR | CTO | 👀 PR #21 in review (\`fffffff\`), CI ✅ | QA: review |"
+  "| 4 | Version PR | CTO | 👀 PR #21 in review (\`fffffff\`), CI ✅ | QA: review |"
 upstream 55
 expect_version "SQUAD.md at the milestone's version, a version PR still open: done" \
-  "| 3 | Version PR | CTO | ✅ done | — |"
+  "| 4 | Version PR | CTO | ✅ done | — |"
 world && upstream 54 && plan_issue 10
 issue 2 open "Second" "👨🏼‍💻 owner:dev"
 open_pr 20 "**👷🏼‍♂️[CTO]:** Part of #10." "" aaaaaaa1111 none draft
 expect_version "a draft version PR while an issue is still open: the row shows the draft" \
-  "| 2 | Version PR | CTO | 👀 PR #20 draft (\`aaaaaaa\`), no CI | CTO: finish the draft |"
+  "| 3 | Version PR | CTO | 👀 PR #20 draft (\`aaaaaaa\`), no CI | CTO: finish the draft |"
 check "whose reviews are not read" bash -c '! grep -q "pulls/20/reviews" "$1"' _ "$CALLS"
 
 # 5a. A version PR that GitHub links to an issue all the same, through words other than "Closes #N",
@@ -713,14 +723,14 @@ world && upstream 54 && plan_issue 10
 issue 1 closed "Done" "👨🏼‍💻 owner:dev" && set_issue 1 '.closer = 11'
 open_pr 20 "**👷🏼‍♂️[CTO]:** Part of #10. The milestone's issues are all closed: #1." 1 aaaaaaa1111 pass
 expect_version "a version PR that GitHub links to #1, through \"closed: #1\": shown, naming #1" \
-  "| 2 | Version PR | CTO | 👀 PR #20 in review (\`aaaaaaa\`), CI ✅, ⚠️ GitHub links it to #1, which its merge would close | CTO: Closes #N if meant, else unlink #1 |"
+  "| 3 | Version PR | CTO | 👀 PR #20 in review (\`aaaaaaa\`), CI ✅, ⚠️ GitHub links it to #1, which its merge would close | CTO: Closes #N if meant, else unlink #1 |"
 open_pr 21 "**👷🏼‍♂️[CTO]:** Part of #10. It also covers #1 and #2, now closed: #1, #2." "" bbbbbbb2222 pass
 jq '(.[] | select(.number == 21) | .closingIssuesReferences) = [{number: 1}, {number: 2}]' "$W/prs.json" > "$W/new" && mv "$W/new" "$W/prs.json"
 expect_version "linked to two issues, the highest-numbered version PR names both" \
-  "| 2 | Version PR | CTO | 👀 PR #21 in review (\`bbbbbbb\`), CI ✅, ⚠️ GitHub links it to #1, #2, which its merge would close | CTO: Closes #N if meant, else unlink #1, #2 |"
+  "| 3 | Version PR | CTO | 👀 PR #21 in review (\`bbbbbbb\`), CI ✅, ⚠️ GitHub links it to #1, #2, which its merge would close | CTO: Closes #N if meant, else unlink #1, #2 |"
 open_pr 22 "**👨🏼‍💻[DEV]:** Closes #1. Part of #10." 1 ccccccc3333 pass
 expect_version "a PR that closes #1 on purpose and names the plan is not the version PR" \
-  "| 2 | Version PR | CTO | 👀 PR #21 in review (\`bbbbbbb\`), CI ✅, ⚠️ GitHub links it to #1, #2, which its merge would close | CTO: Closes #N if meant, else unlink #1, #2 |"
+  "| 3 | Version PR | CTO | 👀 PR #21 in review (\`bbbbbbb\`), CI ✅, ⚠️ GitHub links it to #1, #2, which its merge would close | CTO: Closes #N if meant, else unlink #1, #2 |"
 
 # 5b. A PR on a release branch, which GitHub does not link to the issue it closes, shows on that
 #     issue's row as any other, from the "Closes #N" of its description (agent-squad #446).
@@ -886,8 +896,8 @@ plan: #5 updated; sub-issues added: #2
 | | 📌 Step | 👤 Who | 🚦 State | ⏭️ Next |
 |---|---|---|---|---|
 | 1 | #1 First | DEV | ⚪ not started | DEV: start it |
-| 2 | Version PR | CTO | ⚪ waits for #1 | — |
-| 3 | read the README | CEO | ⚪ waits for the version PR | — |
+| 2 | read the README | CEO | ⚪ waits for #1 | — |
+| 3 | Version PR | CTO | ⚪ waits for #1 | — |
 | 4 | Tag, Release, install here | CTO | ⚪ waits for the version PR | — |
 plan: #10 updated; sub-issues added: #1
 EOF
