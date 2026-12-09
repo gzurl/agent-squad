@@ -1,5 +1,35 @@
 # Changelog
 
+## v83 — 2026-12-09
+- **Documents written for the team may be in its language** (#640, raised by another project's
+  CTO). The charter's *Language* line says that the reader decides, yet kept everything in the
+  repository in English, so a project whose team reads another language wrote its own exception.
+  Now a project's `AGENTS.md`, *Language*, may name the documents written for its team, by path,
+  by directory, or with a clause for any new document written for the team: they are written, and
+  reviewed by QA, in that language. Code, `AGENTS.md`, OpenSpec, GitHub and generated references
+  stay in English. `templates/AGENTS.md` has the line, and the README says so.
+- **The pre-push gate skips a check that a push cannot affect** (#642, the CEO's choice; raised by
+  another project's CTO, with figures and suggestions from the CTOs of four projects). In each
+  project one check, the test suite, takes most of the gate, and it ran on pushes that touched
+  nothing it reads. A line of `.agent-squad-checks` may end with `# paths-ignore: <patterns>`, in
+  the syntax of GitHub Actions' `paths-ignore`, `!` exceptions included. The gate skips that check,
+  and says so, when its patterns match every file the push changes against the branch it was cut
+  from. A file they do not match, a new one included, runs it, and so do a push to a held branch
+  and a base the gate cannot tell. §4.2: CI, on pull requests as on `main`, runs every check
+  whatever the declarations, so that a wrong one fails before the merge. The README says how to
+  declare a path: only once a search of what the check reads shows that it does not read it.
+- **A plan keeps a sub-issue that GitHub's listing briefly leaves out** (#638, found by QA). v82
+  kept a plan as it was when GitHub listed its milestone without the plan issue; a listing that
+  lacked another issue still removed it from the plan's sub-issues, until the next run. Now
+  `squad-plan.sh --update` reads such an issue on its own, and when GitHub still has it in the
+  milestone, leaves the plan as it is and says why.
+- **Upgrading from v82:** nothing by hand. A project whose team reads documents in its own
+  language adds the *Language* line of `templates/AGENTS.md` to its `AGENTS.md`, which projects
+  installed before v83 lack, and states there any exception it wrote before. A project that wants
+  its gate to skip a slow check declares, on that check's line, the paths that do not affect it.
+  The charter's header and §4.2 change: restart the three sessions, as after any upgrade, to load
+  v83's charter (README, *Upgrade*).
+
 ## v82 — 2026-12-05
 - **A Dependabot pull request's CI stays off a self-hosted runner** (#630, raised by another
   project's CTO). GitHub runs a project's workflows on a Dependabot pull request by itself, on
