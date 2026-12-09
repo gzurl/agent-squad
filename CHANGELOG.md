@@ -28,8 +28,9 @@
   tag names the version PR's merge: v83's own #647 did. Now a step waits for the milestone's
   issues, and the version PR for every step to be ticked: a change asked at the read is an issue of
   the release, merged before the version PR, which stays the release's last. §3, `AGENTS.md` and
-  the plan's table say so. v83 itself, whose version PR was merged first, is tagged on this
-  change's merge.
+  the plan's table say so. The tag's row also waits for the milestone's open issues, as the
+  version PR's does (#651, found by QA). v83 itself, whose version PR was merged first, is tagged
+  on these changes' last merge.
 - **Upgrading from v82:** nothing by hand. A project whose team reads documents in its own language
   adds the *Language* line of `templates/AGENTS.md` to its `AGENTS.md`, which projects installed
   before v83 lack, and states there any exception it wrote before. A project that wants its gate to

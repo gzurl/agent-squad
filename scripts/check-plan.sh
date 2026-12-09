@@ -429,6 +429,14 @@ expect_steps "the version PR merged, main's CI passed on its merge: the CTO tags
 "| 2 | read the README | CEO | ✅ done | — |
 | 3 | Version PR | CTO | ✅ done | — |
 | 4 | Tag, Release, install here | CTO | ⚪ not tagged yet, main's CI ✅ on \`2020202\` | CTO: tag it |"
+#    An issue opened in the milestone after the version PR's merge: the tag waits for it, since the
+#    commit it would name lacks it (agent-squad #651).
+issue 2 open "Added after the version PR" "👨🏼‍💻 owner:dev"
+expect_steps "an issue opened after the version PR's merge: the tag waits for it" \
+"| 3 | read the README | CEO | ✅ done | — |
+| 4 | Version PR | CTO | ✅ done | — |
+| 5 | Tag, Release, install here | CTO | ⚪ waits for #2 | — |"
+jq 'map(select(.number != 2))' "$W/issues.json" > "$W/new" && mv "$W/new" "$W/issues.json"
 #    A version PR merged before a step was ticked, out of the order above: the tag waits for the step.
 set_issue 10 '.body |= sub("- \\[x\\] CEO:"; "- [ ] CEO:")'
 expect_steps "a version PR merged before the step is ticked: the tag waits for the step" \
