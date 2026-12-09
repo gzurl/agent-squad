@@ -52,8 +52,7 @@ each goal is.
 <img src="docs/images/logo.png" alt="agent-squad: three robot agents, a CTO, a developer and a QA" width="340" align="right">
 
 - 👨🏻‍💼 **CEO, you, the human.** You decide what to build and why, and you only need to talk to the CTO. The
-  agents write to you in your language, and to each other in English. The documents written for
-  your team, such as the README and its guides, can be in its language too: `AGENTS.md` names them.
+  agents write to you in your language, and to each other in English.
 - 👷🏼‍♂️ **CTO.** Your partner on the product. It talks through with you what to build, helps you
   shape the vision and choose the stack, and plans the work as GitHub issues. It settles any
   disagreement between DEV and QA, and brings you the decisions that are yours, as options with a
@@ -612,6 +611,11 @@ agent's work.
 
 **Can I use it on an existing project?** Yes. The CTO starts by studying the codebase and asking
 you what it needs to know.
+
+**Can the documents for my team be in its language?** Yes. `AGENTS.md`, *Language*, names the
+documents written for your team, such as the README and its guides, by path, by directory, or for
+any new document written for it: they are written, and reviewed by QA, in that language. Code,
+`AGENTS.md`, OpenSpec and everything on GitHub stay in English, since the agents work from them.
 
 **Can I ship a fix to a release that is already out?** Yes, from a release branch such as
 `release/1.2`, while `main` carries the next release. List the pattern of your release branches in
