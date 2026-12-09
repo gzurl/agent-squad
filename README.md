@@ -52,7 +52,8 @@ each goal is.
 <img src="docs/images/logo.png" alt="agent-squad: three robot agents, a CTO, a developer and a QA" width="340" align="right">
 
 - 👨🏻‍💼 **CEO, you, the human.** You decide what to build and why, and you only need to talk to the CTO. The
-  agents write to you in your language, and to each other in English.
+  agents write to you in your language, and to each other in English. The documents written for
+  your team, such as the README and its guides, can be in its language too: `AGENTS.md` names them.
 - 👷🏼‍♂️ **CTO.** Your partner on the product. It talks through with you what to build, helps you
   shape the vision and choose the stack, and plans the work as GitHub issues. It settles any
   disagreement between DEV and QA, and brings you the decisions that are yours, as options with a
