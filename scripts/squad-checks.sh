@@ -3,6 +3,15 @@
 # .agent-squad-checks, at the root of the checkout, as a command of its own, print one status line
 # per check, and exit non-zero when any of them failed. The checks run one after another, or side
 # by side when the list has the line `# squad-checks: side by side` (agent-squad #459).
+# A check may declare the paths that do not affect it, at the end of its line (agent-squad #642):
+# `<command>  # squad-checks: unaffected by <pattern>...`. Given the files a push changes, in the
+# file SQUAD_CHECKS_CHANGED names, NUL-separated, as the pre-push gate gives them, a check whose
+# patterns hold every one of those files is skipped, and said to be. A pattern ending in / holds
+# everything under that directory; any other is matched against the whole path, as bash's [[ == ]]
+# does, so that * crosses slashes: *.md holds docs/a.md too. A pattern that starts with ! takes
+# back what it matches from the others: `docs/ !docs/api/` holds docs/ but for docs/api/. A
+# pattern holds no space. Without that file, or with no file in it, every check runs, as a run by
+# hand does.
 # Usage: <playbook>/scripts/squad-checks.sh, from anywhere inside the repository. <playbook> is the
 #        main checkout's .agent-squad/playbook (SQUAD.md §2.4); in the agent-squad repository
 #        itself, the script is scripts/squad-checks.sh.
@@ -38,6 +47,53 @@ fi
 if [ "${#commands[@]}" -eq 0 ]; then
   echo "checks: $list is missing or lists no command; list the project's checks there, one per line" >&2
   exit 2
+fi
+
+# The checks that the push's files leave out (agent-squad #642). A declaration is a comment to bash,
+# so a release that does not know it runs the check. The files come from the gate; none, or no
+# file to read them from, leaves every check to run.
+changed=()
+if [ -n "${SQUAD_CHECKS_CHANGED:-}" ] && [ -f "$SQUAD_CHECKS_CHANGED" ]; then
+  while IFS= read -r -d '' path || [ -n "$path" ]; do changed+=("$path"); done < "$SQUAD_CHECKS_CHANGED"
+fi
+declared='[[:space:]]# squad-checks: unaffected by[[:space:]]+(.*)$'
+# `matches <path> <pattern>` passes when the pattern, without its !, matches the path.
+matches() {
+  local pattern="${2#!}"
+  # shellcheck disable=SC2053 # the pattern is a glob on purpose
+  case "$pattern" in
+    */) [[ "$1" == ${pattern}* ]] ;;
+    *) [[ "$1" == $pattern ]] ;;
+  esac
+}
+# `unaffected <patterns>` passes when the patterns hold every file of the push, and there is one: a
+# file is held when a pattern matches it and no ! pattern does.
+unaffected() {
+  local path pattern held patterns=()
+  [ "${#changed[@]}" -gt 0 ] || return 1
+  read -ra patterns <<<"$1"
+  [ "${#patterns[@]}" -gt 0 ] || return 1
+  for path in "${changed[@]}"; do
+    held=no
+    for pattern in "${patterns[@]}"; do
+      case "$pattern" in '!'*) ;; *) ! matches "$path" "$pattern" || held=yes ;; esac
+    done
+    for pattern in "${patterns[@]}"; do
+      case "$pattern" in '!'*) ! matches "$path" "$pattern" || held=no ;; esac
+    done
+    [ "$held" = yes ] || return 1
+  done
+}
+skipped=()
+if [ "${#changed[@]}" -gt 0 ]; then
+  run=()
+  for line in "${commands[@]}"; do
+    if [[ "$line" =~ $declared ]] && unaffected "${BASH_REMATCH[1]}"; then skipped+=("$line"); else run+=("$line"); fi
+  done
+  commands=(${run[@]+"${run[@]}"})
+  for line in ${skipped[@]+"${skipped[@]}"}; do
+    echo "checks: skipped: $line (every file the push changes is among the paths it declares unaffected)" >&2
+  done
 fi
 
 # The machine does not idle-sleep while the checks run, which can take longer than its idle delay:
@@ -158,7 +214,9 @@ watching() {
 }
 
 codes=()
-if [ "$side_by_side" = no ]; then
+if [ "${#commands[@]}" -eq 0 ]; then
+  : # every check was skipped
+elif [ "$side_by_side" = no ]; then
   # One after another, each check's output goes straight to the terminal.
   for i in "${!commands[@]}"; do
     echo "checks: running: ${commands[$i]}" >&2
@@ -196,6 +254,7 @@ fi
 # One line per check, so that a failure is read and not only counted.
 failed=0
 echo "checks: summary" >&2
+for line in ${skipped[@]+"${skipped[@]}"}; do echo "  skipped $line" >&2; done
 for i in "${!commands[@]}"; do
   if [ "${codes[$i]}" = 0 ]; then
     echo "  ok      ${commands[$i]}" >&2

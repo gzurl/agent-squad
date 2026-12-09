@@ -169,6 +169,53 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   exit 1
 fi
 
+# The files the push changes against its base, for squad-checks.sh to skip a check whose line
+# declares paths that hold them all (agent-squad #642). Only a list that declares some is read so,
+# and a list that declares none runs as it always has. The base is the remote's default branch or
+# one of its held branches, as the remote lists them, whose merge-base with the pushed commit all
+# the others' are ancestors of: the branch it was cut from. A push to a held branch, as its own
+# checks run there whole, a base that cannot be told, or the tip of one of those branches that this
+# repository does not have, which might be the base, leaves the files untold, and every check runs.
+changed_file=""
+root="$(git rev-parse --show-toplevel)"
+if grep -qE '[[:space:]]# squad-checks: unaffected by[[:space:]]' "$root/.agent-squad-checks" 2>/dev/null; then
+  why=""
+  if [ -n "$held_pushed" ]; then
+    why="it updates $held_pushed"
+  else
+    list_remote
+    names=() bases=() lacked=""
+    while read -r tip ref; do
+      case "$ref" in refs/heads/*) held "${ref#refs/heads/}" || continue ;; *) continue ;; esac
+      if ! git cat-file -e "$tip^{commit}" 2>/dev/null; then lacked="$remote/${ref#refs/heads/}"; continue; fi
+      base="$(git merge-base "$tip" "$head" 2>/dev/null)" || continue
+      names+=("${ref#refs/heads/}") bases+=("$base")
+    done <<<"$remote_tips"
+    nearest=""
+    for i in ${bases[@]+"${!bases[@]}"}; do
+      for other in "${bases[@]}"; do git merge-base --is-ancestor "$other" "${bases[$i]}" || continue 2; done
+      nearest="$i"
+      break
+    done
+    if [ -n "$lacked" ]; then
+      why="this clone lacks the tip of $lacked, which a fetch brings"
+    elif [ -z "$nearest" ]; then
+      why="no branch of $remote that only a PR changes is a base it can tell"
+    else
+      changed_file="$(mktemp "${TMPDIR:-/tmp}/squad-changed.XXXXXX")" || exit 1
+      trap 'rm -f "$changed_file"' EXIT
+      git diff --no-renames --name-only -z "${bases[$nearest]}" "$head" > "$changed_file" || : > "$changed_file"
+      count="$(tr -cd '\0' < "$changed_file" | wc -c | tr -d ' ')"
+      if [ "$count" -gt 0 ]; then
+        echo "pre-push: the push changes $count file(s) against $remote/${names[$nearest]}; a check whose line declares paths that hold them all is skipped" >&2
+      else
+        why="it changes no file against $remote/${names[$nearest]}"
+      fi
+    fi
+  fi
+  [ -z "$why" ] || echo "pre-push: every check runs, as the list declares paths but $why" >&2
+fi
+
 # Checks that run for minutes can outlast the connection that git push opened before this gate
 # ran, as across a sleep, and git then dies of SIGPIPE once they pass, with nothing pushed; the
 # installer keeps the connection alive with core.sshCommand where it can (agent-squad #438). After
@@ -177,7 +224,7 @@ fi
 long="${SQUAD_LONG_CHECKS:-120}"
 [[ "$long" =~ ^[1-9][0-9]*$ ]] || long=120
 started=$SECONDS
-"$checks"
+SQUAD_CHECKS_CHANGED="$changed_file" "$checks"
 passed=$?
 took=$((SECONDS - started))
 if [ "$passed" -eq 0 ] && [ "$took" -gt "$long" ]; then

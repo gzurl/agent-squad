@@ -631,6 +631,17 @@ it, which reads it as a comment. Either way, a check must not read the terminal,
 once `stty tostop` is set: each check runs apart from the terminal, which stops it then, and the
 run fails that check, saying so.
 
+**Can a push skip a slow check that its change cannot affect?** Yes. Declare, at the end of the
+check's line in `.agent-squad-checks`, the paths that do not affect it, with `!` to take some back:
+`scripts/test.sh  # squad-checks: unaffected by docs/ *.md !docs/api/`. A pattern ending in `/`
+covers that directory, and `*` matches across slashes. The pre-push gate then skips that check, and
+says so, when every file the push changes against the branch it was cut from is among those paths:
+a push that only edits documentation no longer waits for the tests, which in the squads measured
+took most of the gate's time. A new file that no declaration names, a push to `main` or a release
+branch, and a clone that cannot tell the base run every check. CI runs them all, on pull requests
+as on `main`, so that a wrong declaration fails before the merge. Declare a path only once a search
+of what the check reads shows that it does not read it: a test may read the README or a guide.
+
 **Does it collect anything about me?** No. Nothing in **agent-squad** calls home, and nothing
 about you or your project is sent anywhere. Each release is published as a GitHub Release with
 its package attached, which the installer downloads and checks against the SHA-256 GitHub
