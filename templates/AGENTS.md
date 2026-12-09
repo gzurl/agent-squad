@@ -18,7 +18,10 @@ tell the CTO that the squad is not installed.
 ## Language
 The CEO's language is <language>: everything addressed to the CEO is written in it, whoever
 writes it. Messages between agents are written in English, like everything in the repository and
-on GitHub.
+on GitHub, but for the documents written for the team: <none, or the team's language and those
+documents, by path, by directory or with a clause for any new one, such as "in Spanish: README.md,
+docs/guides/, and every new document written for the team">. QA reviews them in that language;
+code, this file, OpenSpec, GitHub and generated references stay in English (SQUAD.md, *Language*).
 
 ## The CEO's review
 What the CEO checks before a deliverable closes, beyond QA's review: <nothing, or a list such as
